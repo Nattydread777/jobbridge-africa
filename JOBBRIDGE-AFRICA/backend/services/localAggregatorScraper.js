@@ -7,20 +7,65 @@ import { cleanHtmlSnippet } from '../utils/sanitizer.js';
 import {
   deriveJobSignals,
   isGeographicallyEligibleJob,
+  isNigerianLocation,
+  NIGERIA_LOCATION_PATTERN,
 } from '../utils/jobSignals.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 
 export const MYJOBMAG_TARGETS = [
   {
-    category: 'outsourcing',
-    url: 'https://www.myjobmag.com/jobs-by-title/outsourcing',
+    location: 'Lagos, Nigeria',
+    url: 'https://www.myjobmag.com/jobs-location/lagos',
   },
   {
-    category: 'consulting-specialized-services',
-    url: 'https://www.myjobmag.com/jobs-by-industry/consulting-specialized-services',
+    location: 'Abuja, Nigeria',
+    url: 'https://www.myjobmag.com/jobs-location/abuja',
+  },
+  {
+    location: 'Rivers, Nigeria',
+    url: 'https://www.myjobmag.com/jobs-location/rivers',
+  },
+  {
+    location: 'Delta, Nigeria',
+    url: 'https://www.myjobmag.com/jobs-location/delta',
+  },
+  {
+    category: 'ict-telecommunications',
+    url: 'https://www.myjobmag.com/jobs-by-industry/ict-telecommunications',
+  },
+  {
+    category: 'banking-financial-services',
+    url: 'https://www.myjobmag.com/jobs-by-industry/banking-financial-services',
+  },
+  {
+    category: 'engineering-technical',
+    url: 'https://www.myjobmag.com/jobs-by-industry/engineering-technical',
+  },
+  {
+    category: 'medical',
+    url: 'https://www.myjobmag.com/jobs-by-industry/medical',
+  },
+  {
+    category: 'oil-and-gas',
+    url: 'https://www.myjobmag.com/jobs-by-industry/oil-and-gas',
+  },
+];
+export const NIGERIAN_JOB_FEEDS = [
+  {
+    provider: 'hotnigerianjobs',
+    sourceName: 'Hot Nigerian Jobs',
+    url: 'https://www.hotnigerianjobs.com/feed/rss',
+  },
+  {
+    provider: 'jobgurus',
+    sourceName: 'Jobgurus',
+    url: 'https://www.jobgurus.com.ng/jobs/feed',
   },
 ];
 const REQUEST_TIMEOUT_MS = 20000;
+const REQUEST_DELAY_MS = 750;
+const MAX_PAGES_PER_TARGET = 3;
+const MAX_FEED_AGE_DAYS = 30;
 const DAILY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const USER_AGENT = 'JobBridgeAfrica-JobAggregator/1.0 (+https://jobbridgeafrica.com)';
 
@@ -41,6 +86,22 @@ const detailUrl = (href, baseUrl) => {
   }
 };
 
+const safeFeedUrl = (href, baseUrl) => {
+  try {
+    const url = new URL(href, baseUrl);
+    const sourceHost = new URL(baseUrl).hostname.toLowerCase();
+    const sourceDomain = sourceHost.replace(/^www\./, '');
+    const candidateHost = url.hostname.toLowerCase();
+    if (url.protocol !== 'https:'
+      || (candidateHost !== sourceDomain
+        && !candidateHost.endsWith(`.${sourceDomain}`))) return '';
+    url.hash = '';
+    return url.href;
+  } catch {
+    return '';
+  }
+};
+
 const firstText = ($container, selectors) => {
   for (const selector of selectors) {
     const value = textOf($container.find(selector).first());
@@ -50,11 +111,44 @@ const firstText = ($container, selectors) => {
 };
 
 const companyFromText = (value) => {
-  const match = value.match(/\bat\s+(.+?)(?=\s+(?:in|located|posted|$)|$)/i);
+  const match = value.match(/\bat\s+(.+?)(?=\s+(?:in|located|posted)\b|$)/i);
   return match?.[1]?.trim().replace(/[.,;|]+$/, '') || '';
 };
 
-export const parseMyJobMagListings = (html, baseUrl = MYJOBMAG_TARGETS[0].url) => {
+const inferFeedCompany = (title, description) => {
+  const fromTitle = companyFromText(title);
+  if (fromTitle) return fromTitle;
+
+  const intro = cleanHtmlSnippet(description);
+  const fromDescription = intro.match(/^(.{2,90}?)\s+(?:invites|is recruiting|is hiring|seeks|is seeking|is looking for)\b/i);
+  if (fromDescription) return fromDescription[1].trim().replace(/[.,;|]+$/, '');
+
+  const recruitment = title.match(/^(.{2,80}?)\s+(?:is\s+)?(?:recruiting|recruitment|hiring)\b/i);
+  return recruitment?.[1]?.trim().replace(/[.,;|]+$/, '') || '';
+};
+
+const isJobAnnouncement = (title, description) => (
+  /\b(?:job|jobs|vacanc(?:y|ies)|recruit(?:ment|ing)|hiring|position|opening|employment)\b/i
+    .test(`${title} ${description}`)
+);
+
+const locationFromText = (value) => {
+  const match = String(value || '').match(new RegExp(String.raw`\b${NIGERIA_LOCATION_PATTERN}\b`, 'i'));
+  return match?.[0] ? `${match[0]}, Nigeria` : 'Nigeria';
+};
+
+const isFreshFeedItem = (value, now = new Date()) => {
+  const publishedAt = value ? new Date(value) : null;
+  return !publishedAt
+    || Number.isNaN(publishedAt.getTime())
+    || publishedAt.getTime() >= now.getTime() - MAX_FEED_AGE_DAYS * 24 * 60 * 60 * 1000;
+};
+
+export const parseMyJobMagListings = (
+  html,
+  baseUrl = MYJOBMAG_TARGETS[0].url,
+  defaultLocation = 'Nigeria',
+) => {
   const $ = load(html);
   const listings = [];
   const seenUrls = new Set();
@@ -73,12 +167,16 @@ export const parseMyJobMagListings = (html, baseUrl = MYJOBMAG_TARGETS[0].url) =
       '.job-info .company',
       '.company',
     ]);
-    const companyName = companyText.replace(/^at\s+/i, '') || companyFromText(textOf(card));
+    const companyName = companyText.replace(/^at\s+/i, '')
+      || companyFromText(title)
+      || companyFromText(textOf(card));
     const location = firstText(card, [
       '.job-info .job-location',
       '.job-location',
       '.job-details span',
-    ]);
+      '.job-item a[href*="jobs-location"]',
+      '#job-date span a[href*="jobs-location"]',
+    ]) || defaultLocation;
     const description = firstText(card, [
       '.job-desc',
       '.job-info p',
@@ -97,6 +195,126 @@ export const parseMyJobMagListings = (html, baseUrl = MYJOBMAG_TARGETS[0].url) =
   return listings;
 };
 
+export const getMyJobMagNextPage = (html, pageUrl) => {
+  const currentUrl = new URL(pageUrl);
+  const currentPath = currentUrl.pathname.replace(/\/+$/, '');
+  const currentPageMatch = currentPath.match(/\/(\d+)$/);
+  const currentPage = currentPageMatch ? Number(currentPageMatch[1]) : 1;
+  const basePath = currentPageMatch ? currentPath.slice(0, currentPageMatch.index) : currentPath;
+  const expectedPath = `${basePath}/${currentPage + 1}`;
+  const $ = load(html);
+  const nextHref = $('a[href]').toArray().find((anchor) => {
+    const candidateUrl = safeFeedUrl($(anchor).attr('href'), currentUrl.href);
+    if (!candidateUrl) return false;
+    const candidate = new URL(candidateUrl);
+    return candidate.pathname.replace(/\/+$/, '') === expectedPath && !candidate.search;
+  });
+  return nextHref ? safeFeedUrl($(nextHref).attr('href'), currentUrl.href) : '';
+};
+
+export const parseNigerianJobFeed = (xml, source) => {
+  const $ = load(xml, { xmlMode: true });
+  const listings = [];
+  $('item').each((_, item) => {
+    const fields = {};
+    $(item).children().each((__, child) => {
+      const field = child.name?.split(':').pop()?.toLowerCase();
+      if (field && !fields[field]) fields[field] = $(child).text().trim();
+    });
+    const title = cleanHtmlSnippet(fields.title);
+    const description = fields.description || fields.encoded || fields.content || '';
+    const url = safeFeedUrl(fields.link || fields.guid, source.url);
+    const companyName = fields.company || inferFeedCompany(title, description);
+    const pubDate = fields.pubdate || fields.date || '';
+    if (!url || !title || !companyName || !isJobAnnouncement(title, description)) return;
+    if (!isFreshFeedItem(pubDate)) return;
+    listings.push({
+      title,
+      companyName,
+      location: fields.location || locationFromText(`${title} ${description}`),
+      description,
+      detailUrl: url,
+      pubDate,
+      source,
+    });
+  });
+  return listings;
+};
+
+export const normalizeNigerianFeedListing = (listing, now = new Date()) => {
+  if (!listing || typeof listing !== 'object') return null;
+  const title = cleanHtmlSnippet(listing.title);
+  const companyName = cleanHtmlSnippet(listing.companyName || inferFeedCompany(title, listing.description));
+  const description = cleanHtmlSnippet(listing.description);
+  const source = listing.source;
+  const location = cleanHtmlSnippet(listing.location || locationFromText(`${title} ${description}`));
+  const sourceUrl = source?.url ? safeFeedUrl(listing.detailUrl || '', source.url) : '';
+  if (!title || !companyName || !description || !sourceUrl
+    || !isNigerianLocation(location)
+    || !isJobAnnouncement(title, description)
+    || !isFreshFeedItem(listing.pubDate, now)) return null;
+
+  const sourceKey = createHash('sha256')
+    .update(`${source.provider}:${sourceUrl.toLowerCase()}`)
+    .digest('hex');
+  const workplaceType = /\bhybrid\b/i.test(`${title} ${description}`)
+    ? 'hybrid'
+    : /\bremote\b/i.test(`${title} ${description}`)
+      ? 'remote'
+      : 'on-site';
+  const normalized = {
+    sourceKey,
+    source: 'aggregated',
+    sourceProvider: source.provider,
+    sourceName: source.sourceName,
+    sourceUrl,
+    isDirectPosting: false,
+    isRemote: workplaceType === 'remote',
+    isWorldwideRemote: workplaceType === 'remote'
+      && /\b(worldwide|global(?:ly)?|anywhere|any location)\b/i.test(`${title} ${description}`),
+    workplaceType,
+    title,
+    companyName,
+    companySlug: companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+    location,
+    locationRestriction: location,
+    excerpt: description.slice(0, 400),
+    description,
+    applicationLink: sourceUrl,
+    jobType: /\bintern(ship)?\b/i.test(title) ? 'Internship'
+      : /\bcontract\b/i.test(title) ? 'Contract'
+        : /\bpart[- ]time\b/i.test(title) ? 'Part-Time'
+          : workplaceType === 'remote' ? 'Remote' : 'Full-Time',
+    pubDate: listing.pubDate && !Number.isNaN(new Date(listing.pubDate).getTime())
+      ? new Date(listing.pubDate)
+      : now,
+    expiryDate: null,
+    isApproved: true,
+    isActive: true,
+  };
+  if (!isGeographicallyEligibleJob(normalized)) return null;
+  return { ...normalized, ...deriveJobSignals(normalized) };
+};
+
+export const deduplicateLocalListings = (listings) => {
+  const seenUrls = new Set();
+  const seenRoles = new Set();
+  return listings.filter((listing) => {
+    if (!listing?.sourceUrl || !listing.title || !listing.companyName) return false;
+    const urlKey = listing.sourceUrl.toLowerCase();
+    const roleKey = [
+      listing.title,
+      listing.companyName,
+      listing.location || '',
+      listing.jobType || '',
+    ].map((value) => String(value).trim().toLowerCase()).join('|');
+    if (seenUrls.has(urlKey) || seenRoles.has(roleKey)) return false;
+    seenUrls.add(urlKey);
+    seenRoles.add(roleKey);
+    return true;
+  });
+};
+
 export const normalizeMyJobMagListing = (listing) => {
   if (!listing || typeof listing !== 'object') return null;
   const title = String(listing.title || '').trim();
@@ -104,7 +322,8 @@ export const normalizeMyJobMagListing = (listing) => {
   const description = cleanHtmlSnippet(listing.description);
   const location = String(listing.location || 'Nigeria').trim();
   const listingUrl = detailUrl(listing.detailUrl || listing.sourceUrl || '', MYJOBMAG_TARGETS[0].url);
-  if (!title || !companyName || !description || !listingUrl) return null;
+  if (!title || !companyName || !description || !listingUrl
+    || !isNigerianLocation(location)) return null;
 
   const sourceKey = createHash('sha256').update(listingUrl.toLowerCase()).digest('hex');
   const normalized = {
@@ -135,39 +354,13 @@ export const normalizeMyJobMagListing = (listing) => {
   return { ...normalized, ...deriveJobSignals(normalized) };
 };
 
-export const ingestMyJobMagListings = async () => {
-  const listingsByCategory = [];
-  for (const target of MYJOBMAG_TARGETS) {
-    try {
-      const response = await axios.get(target.url, {
-        headers: {
-          Accept: 'text/html,application/xhtml+xml',
-          'User-Agent': USER_AGENT,
-        },
-        timeout: REQUEST_TIMEOUT_MS,
-        maxContentLength: 5 * 1024 * 1024,
-        maxBodyLength: 5 * 1024 * 1024,
-      });
-      if (typeof response.data !== 'string') {
-        throw new Error('MyJobMag returned an unexpected non-HTML response.');
-      }
-      const listings = parseMyJobMagListings(response.data, target.url);
-      console.info(`MyJobMag ${target.category}: parsed ${listings.length} listings.`);
-      listingsByCategory.push(...listings);
-    } catch (error) {
-      console.error(`MyJobMag ${target.category} fetch failed:`, error.message);
-    }
-  }
-
-  const listings = [...new Map(listingsByCategory.map((listing) => [
-    listing.detailUrl,
-    listing,
-  ])).values()];
+export const upsertLocalJobListings = async (
+  listings,
+  alertNewJobs = alertJobSeekersOfNewJobs,
+) => {
   let upserted = 0;
   const newJobIds = [];
-  for (const listing of listings) {
-    const normalized = normalizeMyJobMagListing(listing);
-    if (!normalized) continue;
+  for (const normalized of listings) {
     const { sourceKey, ...fields } = normalized;
     try {
       const existing = await Job.findOne({ sourceUrl: fields.sourceUrl }).select('_id sourceKey');
@@ -203,9 +396,82 @@ export const ingestMyJobMagListings = async () => {
     }
   }
 
-  if (newJobIds.length) await alertJobSeekersOfNewJobs(newJobIds);
-  console.info(`MyJobMag ingestion: ${listings.length} listings parsed, ${upserted} inserted or updated.`);
-  return { fetched: listings.length, upserted };
+  const uniqueNewJobIds = [...new Map(newJobIds.map((id) => [id.toString(), id])).values()];
+  if (uniqueNewJobIds.length) await alertNewJobs(uniqueNewJobIds);
+  return { upserted, newJobIds: uniqueNewJobIds };
+};
+
+export const ingestMyJobMagListings = async () => {
+  const myJobMagListings = [];
+  const feedListings = [];
+  let hasMadeRequest = false;
+  const waitBeforeRequest = async () => {
+    if (hasMadeRequest) await new Promise((resolve) => setTimeout(resolve, REQUEST_DELAY_MS));
+    hasMadeRequest = true;
+  };
+
+  for (const target of MYJOBMAG_TARGETS) {
+    let pageUrl = target.url;
+    for (let pageNumber = 1; pageUrl && pageNumber <= MAX_PAGES_PER_TARGET; pageNumber += 1) {
+      try {
+        await waitBeforeRequest();
+        const response = await axios.get(pageUrl, {
+          headers: {
+            Accept: 'text/html,application/xhtml+xml',
+            'User-Agent': USER_AGENT,
+          },
+          timeout: REQUEST_TIMEOUT_MS,
+          maxContentLength: 5 * 1024 * 1024,
+          maxBodyLength: 5 * 1024 * 1024,
+        });
+        if (typeof response.data !== 'string') {
+          throw new Error('MyJobMag returned an unexpected non-HTML response.');
+        }
+        const listings = parseMyJobMagListings(response.data, pageUrl, target.location || 'Nigeria');
+        myJobMagListings.push(...listings);
+        console.info(`MyJobMag ${target.category || target.location}: page ${pageNumber} parsed ${listings.length} listings.`);
+        pageUrl = pageNumber < MAX_PAGES_PER_TARGET
+          ? getMyJobMagNextPage(response.data, pageUrl)
+          : '';
+      } catch (error) {
+        console.error(`MyJobMag ${target.category || target.location} page ${pageNumber} fetch failed:`, error.message);
+        pageUrl = '';
+      }
+    }
+  }
+
+  for (const source of NIGERIAN_JOB_FEEDS) {
+    try {
+      await waitBeforeRequest();
+      const response = await axios.get(source.url, {
+        headers: {
+          Accept: 'application/rss+xml, application/xml, text/xml;q=0.9',
+          'User-Agent': USER_AGENT,
+        },
+        timeout: REQUEST_TIMEOUT_MS,
+        maxContentLength: 5 * 1024 * 1024,
+        maxBodyLength: 5 * 1024 * 1024,
+        responseType: 'text',
+      });
+      if (typeof response.data !== 'string') {
+        throw new Error('The RSS endpoint returned an unexpected non-XML response.');
+      }
+      const listings = parseNigerianJobFeed(response.data, source);
+      feedListings.push(...listings);
+      console.info(`${source.sourceName}: parsed ${listings.length} recent job listings.`);
+    } catch (error) {
+      console.error(`${source.sourceName} feed fetch failed:`, error.message);
+    }
+  }
+
+  const normalizedListings = deduplicateLocalListings([
+    ...myJobMagListings.map(normalizeMyJobMagListing),
+    ...feedListings.map((listing) => normalizeNigerianFeedListing(listing)),
+  ].filter(Boolean));
+  const { upserted } = await upsertLocalJobListings(normalizedListings);
+  const fetched = myJobMagListings.length + feedListings.length;
+  console.info(`Nigerian job ingestion: ${fetched} listings fetched, ${normalizedListings.length} unique eligible jobs, ${upserted} inserted or updated.`);
+  return { fetched, upserted, unique: normalizedListings.length };
 };
 
 export const scheduleMyJobMagScrapes = () => {
@@ -227,5 +493,5 @@ export const scheduleMyJobMagScrapes = () => {
 
   void run();
   setInterval(() => void run(), DAILY_INTERVAL_MS).unref();
-  console.info('MyJobMag scraper scheduled to run daily.');
+  console.info('Nigerian job feeds and MyJobMag pages scheduled to run daily.');
 };

@@ -9,6 +9,7 @@ import { alertJobSeekersOfNewJobs } from './jobDigestService.js';
 import {
   deriveJobSignals,
   isGeographicallyEligibleJob,
+  isNigerianLocation,
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
@@ -21,6 +22,7 @@ const MAX_POSTINGS_PER_DOMAIN = 500;
 const MAX_SITEMAPS = 5;
 const MAX_REDIRECTS = 3;
 const DEFAULT_SCRAPE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const ATS_REQUEST_DELAY_MS = 500;
 const CAREER_PATH = /\/(?:careers?|jobs?(?:-postings?)?|openings?|positions?|vacancies?|job-openings?|career-opportunities?)(?:\/|$)/i;
 const TRUSTED_ATS_DOMAINS = [
   'greenhouse.io',
@@ -30,6 +32,23 @@ const TRUSTED_ATS_DOMAINS = [
   'bamboohr.com',
 ];
 const GREENHOUSE_DEFAULT_COMPANY_SLUG = 'paystack';
+
+export const NIGERIAN_ATS_BOARDS = [
+  {
+    type: 'greenhouse',
+    slug: 'moniepoint',
+    companyName: 'Moniepoint',
+    apiUrl: 'https://boards-api.greenhouse.io/v1/boards/moniepoint/jobs?content=true',
+    expectedDomain: 'greenhouse.io',
+  },
+  {
+    type: 'workable',
+    slug: 'kuda',
+    companyName: 'Kuda',
+    apiUrl: 'https://apply.workable.com/api/v3/accounts/kuda/jobs',
+    expectedDomain: 'workable.com',
+  },
+];
 
 const privateIpv4 = (address) => {
   const octets = address.split('.').map(Number);
@@ -146,16 +165,25 @@ const createPinnedHttpsAgent = (hostname, addresses) => new https.Agent({
   },
 });
 
-const requestPublicHtml = async (urlValue, expectedDomain) => {
+const requestPublicHtml = async (urlValue, expectedDomain, requestOptions = {}) => {
   let url = validateRootUrl(urlValue);
+  const method = String(requestOptions.method || 'GET').toUpperCase();
+  if (!['GET', 'POST'].includes(method)) {
+    throw new Error(`Career crawler does not support ${method} requests.`);
+  }
   for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount += 1) {
     const addresses = await validatePublicAddresses(url.hostname);
     const httpsAgent = createPinnedHttpsAgent(url.hostname, addresses);
     let response;
     try {
-      response = await axios.get(url.href, {
+      response = await axios.request({
+        method,
+        url: url.href,
+        ...(requestOptions.body !== undefined ? { data: requestOptions.body } : {}),
         headers: {
-          Accept: 'text/html, application/xhtml+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+          Accept: requestOptions.accept
+            || 'text/html, application/xhtml+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+          ...(requestOptions.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
           'User-Agent': USER_AGENT,
         },
         timeout: REQUEST_TIMEOUT_MS,
@@ -173,7 +201,7 @@ const requestPublicHtml = async (urlValue, expectedDomain) => {
     }
 
     if ([301, 302, 303, 307, 308].includes(response.status)) {
-      if (redirectCount === MAX_REDIRECTS || !response.headers.location) {
+      if (method !== 'GET' || redirectCount === MAX_REDIRECTS || !response.headers.location) {
         throw new Error(`Career crawler encountered an invalid or excessive redirect at ${url.hostname}.`);
       }
       url = validateRootUrl(new URL(response.headers.location, url).href);
@@ -222,11 +250,16 @@ const asText = (value) => {
       .map(asText)
       .join(' ');
   }
-  if (value.name || value.value || value.address || value.streetAddress
+  if (value.name || value.value || value.city || value.country || value.countryCode
+    || value.region || value.address || value.streetAddress
     || value.addressLocality || value.addressCountry) {
     return [
       value.name,
       value.value,
+      value.city,
+      value.region,
+      value.country,
+      value.countryCode,
       value.address,
       value.streetAddress,
       value.addressLocality,
@@ -522,6 +555,180 @@ export const normalizeSchemaJobPosting = (posting, rootUrlValue, crawledAt = new
   return { ...normalized, ...deriveJobSignals(normalized) };
 };
 
+const getPublicAtsLocation = (posting, boardType) => {
+  let candidates = [];
+  if (boardType === 'greenhouse') {
+    candidates = [posting.location?.name || posting.location];
+  } else if (boardType === 'workable') {
+    candidates = [posting.location, ...(Array.isArray(posting.locations) ? posting.locations : [])];
+  } else if (boardType === 'lever') {
+    candidates = [posting.categories?.location, posting.location];
+  }
+  const locations = candidates.map(asText).filter(Boolean);
+  return locations.find(isNigerianLocation) || '';
+};
+
+const safePublicAtsUrl = (value, board) => {
+  if (!value) return '';
+  try {
+    const url = new URL(value, board.apiUrl);
+    if (url.protocol !== 'https:' || !isAllowedCrawlerHost(url.hostname, board.expectedDomain)) return '';
+    return url.href;
+  } catch {
+    return '';
+  }
+};
+
+export const normalizePublicAtsJob = (posting, board, crawledAt = new Date()) => {
+  if (!posting || !board) return null;
+  const location = getPublicAtsLocation(posting, board.type);
+  if (!location || !isNigerianLocation(location)) return null;
+
+  const title = htmlToText(asText(posting.title || posting.text));
+  const description = htmlToText(asText(
+    posting.content || posting.description || posting.descriptionPlain || posting.jobDescription,
+  ));
+  const applicationUrl = safePublicAtsUrl(
+    posting.absolute_url
+      || posting.hostedUrl
+      || posting.applyUrl
+      || (board.type === 'workable' && posting.shortcode
+        ? `https://apply.workable.com/${board.slug}/j/${encodeURIComponent(posting.shortcode)}/`
+        : ''),
+    board,
+  );
+  if (!title || !description || !applicationUrl) return null;
+
+  const workplaceType = getWorkplaceType({
+    ...posting,
+    workplaceType: posting.workplace || posting.workplaceType || posting.jobLocationType,
+  }, location);
+  const identity = String(posting.id || posting.shortcode || posting.requisition_id || applicationUrl);
+  const sourceProvider = `${board.type}:${board.slug}`;
+  const datePosted = parseDate(
+    posting.first_published || posting.published || posting.created_at || posting.updated_at,
+  );
+  const salary = asText(posting.salary || posting.salaryRange).slice(0, 500);
+  const normalized = {
+    sourceKey: createHash('sha256')
+      .update(`${sourceProvider}:${identity.toLowerCase()}`)
+      .digest('hex'),
+    sourceProvider,
+    sourceName: board.companyName,
+    sourceUrl: applicationUrl,
+    source: 'aggregated',
+    isDirectPosting: false,
+    title: title.slice(0, 300),
+    description: description.slice(0, 100000),
+    excerpt: description.slice(0, 400),
+    companyName: board.companyName,
+    companySlug: board.slug,
+    department: asText(posting.departments || posting.department || posting.categories?.team).slice(0, 200),
+    location: location.slice(0, 500),
+    locationRestriction: location.slice(0, 500),
+    workplaceType,
+    isRemote: workplaceType === 'remote',
+    isWorldwideRemote: workplaceType === 'remote'
+      && /\b(worldwide|global(?:ly)?|anywhere|any location)\b/i.test(location),
+    jobType: normalizeJobType(posting.employment_type || posting.employmentType || posting.type, workplaceType),
+    salary,
+    salaryRange: salary || 'Competitive',
+    salaryCurrency: extractSalaryCurrency(undefined, salary),
+    expiryDate: parseDate(posting.validThrough || posting.expires_at),
+    ...(datePosted ? { pubDate: datePosted } : {}),
+    applicationLink: applicationUrl,
+    isApproved: true,
+    isActive: true,
+  };
+  if (!isGeographicallyEligibleJob(normalized)) return null;
+  return { ...normalized, ...deriveJobSignals(normalized) };
+};
+
+const fetchPublicAtsJobs = async (board) => {
+  const requestOptions = board.type === 'workable'
+    ? {
+      method: 'POST',
+      body: {},
+      accept: 'application/json',
+    }
+    : { accept: 'application/json' };
+  const { html } = await requestPublicHtml(board.apiUrl, board.expectedDomain, requestOptions);
+  let payload;
+  try {
+    payload = JSON.parse(html);
+  } catch {
+    throw new Error(`${board.companyName} ATS returned invalid JSON.`);
+  }
+  const postings = board.type === 'greenhouse'
+    ? (Array.isArray(payload.jobs) ? payload.jobs : [])
+    : board.type === 'workable'
+      ? (Array.isArray(payload.results) ? payload.results : [])
+      : [];
+  const normalizedJobs = [];
+  for (const posting of postings) {
+    if (!getPublicAtsLocation(posting, board.type)) continue;
+    let completePosting = posting;
+    if (board.type === 'workable' && posting.shortcode) {
+      await new Promise((resolve) => setTimeout(resolve, ATS_REQUEST_DELAY_MS));
+      const detailUrl = `https://apply.workable.com/api/v2/accounts/${board.slug}/jobs/${encodeURIComponent(posting.shortcode)}`;
+      try {
+        const { html: detailJson } = await requestPublicHtml(
+          detailUrl,
+          board.expectedDomain,
+          { accept: 'application/json' },
+        );
+        const detail = JSON.parse(detailJson);
+        completePosting = { ...posting, ...detail };
+      } catch (error) {
+        console.warn(`Skipping ${board.companyName} posting ${posting.shortcode}:`, error.message);
+        continue;
+      }
+    }
+    const normalized = normalizePublicAtsJob(completePosting, board);
+    if (normalized) normalizedJobs.push(normalized);
+  }
+  return normalizedJobs;
+};
+
+export const ingestNigerianAtsBoards = async () => {
+  const normalizedJobs = [];
+  for (const board of NIGERIAN_ATS_BOARDS) {
+    try {
+      const jobs = await fetchPublicAtsJobs(board);
+      normalizedJobs.push(...jobs);
+      console.info(`${board.companyName} public ATS: parsed ${jobs.length} Nigerian jobs.`);
+    } catch (error) {
+      console.error(`${board.companyName} public ATS ingestion failed:`, error.message);
+    }
+    await new Promise((resolve) => setTimeout(resolve, ATS_REQUEST_DELAY_MS));
+  }
+
+  const uniqueJobs = [...new Map(normalizedJobs.map((job) => [job.sourceKey, job])).values()];
+  let upserted = 0;
+  const newJobIds = [];
+  for (const normalized of uniqueJobs) {
+    const { sourceKey, ...fields } = normalized;
+    try {
+      const result = await Job.updateOne(
+        { sourceKey, source: 'aggregated', sourceProvider: fields.sourceProvider },
+        {
+          $set: { ...fields, lastSeenAt: new Date() },
+          $setOnInsert: { sourceKey },
+        },
+        { upsert: true, runValidators: true },
+      );
+      if (result.upsertedCount || result.modifiedCount) upserted += 1;
+      const newJobId = getUpsertedJobId(result);
+      if (newJobId) newJobIds.push(newJobId);
+    } catch (error) {
+      console.error(`Failed to upsert public ATS job "${fields.title}":`, error.message);
+    }
+  }
+  const uniqueNewJobIds = [...new Map(newJobIds.map((id) => [id.toString(), id])).values()];
+  if (uniqueNewJobIds.length) await alertJobSeekersOfNewJobs(uniqueNewJobIds);
+  return { fetched: normalizedJobs.length, upserted, unique: uniqueJobs.length };
+};
+
 const upsertPosting = async (posting, rootUrl, crawledAt, companyNameOverride) => {
   const normalized = normalizeSchemaJobPosting(posting, rootUrl, crawledAt, companyNameOverride);
   if (!normalized) return false;
@@ -709,6 +916,14 @@ export const parseCrawlerTargets = (configuredTargets) => {
 };
 
 export const runCareerCrawls = async (targets = process.env.CAREER_CRAWLER_DOMAINS || '') => {
+  const results = [];
+  try {
+    results.push({ source: 'nigerian-public-ats', ...(await ingestNigerianAtsBoards()) });
+  } catch (error) {
+    console.error('Nigerian public ATS ingestion failed:', error.message);
+    results.push({ source: 'nigerian-public-ats', error: error.message });
+  }
+
   let domains;
   try {
     domains = parseCrawlerTargets(targets);
@@ -717,11 +932,10 @@ export const runCareerCrawls = async (targets = process.env.CAREER_CRAWLER_DOMAI
     return [];
   }
   if (!domains.length) {
-    console.info('Autonomous career crawling is disabled; set CAREER_CRAWLER_DOMAINS to target public company domains.');
-    return [];
+    console.info('Configured-domain career crawling is disabled; public Nigerian ATS boards were still checked.');
+    return results;
   }
 
-  const results = [];
   for (const target of domains) {
     try {
       results.push(await crawlCareerDomain(target));
@@ -741,11 +955,6 @@ export const runCareerCrawls = async (targets = process.env.CAREER_CRAWLER_DOMAI
 };
 
 export const scheduleCareerScrapes = () => {
-  if (!process.env.CAREER_CRAWLER_DOMAINS) {
-    console.info('Autonomous career crawling is disabled; set CAREER_CRAWLER_DOMAINS to configure target domains.');
-    return;
-  }
-
   const configuredInterval = Number(process.env.CAREER_SCRAPE_INTERVAL_MS);
   const interval = Number.isFinite(configuredInterval)
     && configuredInterval >= 60_000
@@ -774,5 +983,5 @@ export const scheduleCareerScrapes = () => {
 
   void run();
   setInterval(() => void run(), interval).unref();
-  console.info(`Autonomous Schema.org career crawler scheduled every ${Math.round(interval / 60000)} minutes.`);
+  console.info(`Career sources scheduled every ${Math.round(interval / 60000)} minutes, including configured domains and public Nigerian ATS boards.`);
 };

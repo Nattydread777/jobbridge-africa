@@ -5,8 +5,10 @@ import Job from '../models/Job.js';
 import {
   extractSchemaJobPostings,
   getCareerPageFallbackUrls,
+  NIGERIAN_ATS_BOARDS,
   isAllowedCrawlerHost,
   isCareerJobUrl,
+  normalizePublicAtsJob,
   normalizeSchemaJobPosting,
   parseCrawlerTargets,
 } from '../services/careerScraperService.js';
@@ -15,11 +17,17 @@ import {
   normalizeRemoteJob,
 } from '../services/remoteApiIngestor.js';
 import { normalizeJob } from '../services/jobIngestor.js';
-import { isEligibleJobForUser } from '../utils/jobSignals.js';
+import { isEligibleJobForUser, isNigerianLocation } from '../utils/jobSignals.js';
 import {
+  deduplicateLocalListings,
+  getMyJobMagNextPage,
   MYJOBMAG_TARGETS,
+  NIGERIAN_JOB_FEEDS,
+  normalizeNigerianFeedListing,
   normalizeMyJobMagListing,
+  parseNigerianJobFeed,
   parseMyJobMagListings,
+  upsertLocalJobListings,
 } from '../services/localAggregatorScraper.js';
 import {
   buildHubstaffSearchPageUrl,
@@ -470,10 +478,11 @@ test('parses MyJobMag agency listings and normalizes attribution for the Job mod
     description: 'Manage financial reporting and monthly accounts.',
     detailUrl: 'https://www.myjobmag.com/job/senior-accountant-123',
   });
-  assert.deepEqual(MYJOBMAG_TARGETS.map(({ url }) => url), [
-    'https://www.myjobmag.com/jobs-by-title/outsourcing',
-    'https://www.myjobmag.com/jobs-by-industry/consulting-specialized-services',
-  ]);
+  assert.ok(MYJOBMAG_TARGETS.some(({ url }) => url === 'https://www.myjobmag.com/jobs-location/lagos'));
+  assert.ok(MYJOBMAG_TARGETS.some(({ url }) => url === 'https://www.myjobmag.com/jobs-location/abuja'));
+  assert.ok(MYJOBMAG_TARGETS.some(({ url }) => url === 'https://www.myjobmag.com/jobs-location/rivers'));
+  assert.ok(MYJOBMAG_TARGETS.some(({ url }) => url === 'https://www.myjobmag.com/jobs-location/delta'));
+  assert.ok(MYJOBMAG_TARGETS.some(({ url }) => url.includes('/jobs-by-industry/')));
   assert.equal(listings[1].companyName, 'Bridge Talent Partners');
   assert.equal(listings[1].location, 'Abuja, Nigeria');
   assert.equal(listings[1].description, 'Lead day-to-day operations across the business.');
@@ -491,6 +500,167 @@ test('parses MyJobMag agency listings and normalizes attribution for the Job mod
   assert.equal(normalized.expiryDate, null);
   const modelJob = new Job(normalized);
   assert.equal(modelJob.validateSync(), undefined);
+});
+
+test('recognizes all Nigerian states, the FCT, and major commercial cities', () => {
+  const states = [
+    'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue',
+    'Borno', 'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'Gombe',
+    'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara',
+    'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau',
+    'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara',
+  ];
+  const cities = [
+    'Abuja', 'Warri', 'Asaba', 'Benin City', 'Uyo', 'Owerri', 'Abeokuta',
+    'Kaduna', 'Jos', 'Port Harcourt', 'Onitsha', 'Ilorin', 'Ado Ekiti',
+  ];
+  for (const location of [...states, ...cities, 'FCT', 'Lagos, NG']) {
+    assert.equal(isNigerianLocation(location), true, `${location} should be Nigerian`);
+  }
+  assert.equal(isNigerianLocation('Nairobi, Kenya'), false);
+});
+
+test('parses recent Nigerian RSS job items, normalizes them, and rejects stale or unsafe entries', () => {
+  const source = NIGERIAN_JOB_FEEDS[0];
+  const feed = (date, link = 'https://www.hotnigerianjobs.com/jobs/role-1') => `
+    <rss><channel>
+      <item>
+        <title>Graduate Accountant at Lagos Example Ltd</title>
+        <link>${link}</link>
+        <description><![CDATA[<p>Lagos Example Ltd is hiring in Lagos, Nigeria.</p>]]></description>
+        <pubDate>${date}</pubDate>
+      </item>
+    </channel></rss>
+  `;
+  const recent = parseNigerianJobFeed(feed(new Date().toUTCString()), source);
+  assert.equal(recent.length, 1);
+  assert.equal(recent[0].companyName, 'Lagos Example Ltd');
+  assert.equal(recent[0].location, 'Lagos, Nigeria');
+
+  const normalized = normalizeNigerianFeedListing(recent[0]);
+  assert.ok(normalized);
+  assert.equal(normalized.sourceProvider, 'hotnigerianjobs');
+  assert.equal(normalized.sourceName, 'Hot Nigerian Jobs');
+  assert.equal(normalized.sourceUrl, recent[0].detailUrl);
+  assert.equal(new Job(normalized).validateSync(), undefined);
+
+  const jobGurusItems = parseNigerianJobFeed(`
+    <rss><channel><item>
+      <title>Software Analyst Job</title>
+      <company>Good Company</company>
+      <location>Abuja, Nigeria</location>
+      <link>https://www.jobgurus.com.ng/jobs/view/software-analyst</link>
+      <description><![CDATA[<p>Support software delivery and testing.</p>]]></description>
+      <pubDate>${new Date().toUTCString()}</pubDate>
+    </item></channel></rss>
+  `, NIGERIAN_JOB_FEEDS[1]);
+  assert.equal(jobGurusItems.length, 1);
+  assert.equal(jobGurusItems[0].companyName, 'Good Company');
+  assert.equal(jobGurusItems[0].location, 'Abuja, Nigeria');
+  assert.equal(normalizeNigerianFeedListing(jobGurusItems[0]).sourceProvider, 'jobgurus');
+
+  assert.equal(parseNigerianJobFeed(feed('Mon, 01 Jan 2024 00:00:00 GMT'), source).length, 0);
+  assert.equal(parseNigerianJobFeed(
+    feed(new Date().toUTCString(), 'https://untrusted.example/jobs/role-1'),
+    source,
+  ).length, 0);
+});
+
+test('discovers only sequential same-host MyJobMag pagination and deduplicates overlapping feeds', () => {
+  const pageUrl = 'https://www.myjobmag.com/jobs-location/lagos';
+  assert.equal(
+    getMyJobMagNextPage('<a href="/jobs-location/lagos/2">Next</a>', pageUrl),
+    'https://www.myjobmag.com/jobs-location/lagos/2',
+  );
+  assert.equal(getMyJobMagNextPage(
+    '<a href="https://untrusted.example/jobs-location/lagos/2">Next</a>',
+    pageUrl,
+  ), '');
+  assert.equal(getMyJobMagNextPage(
+    '<a href="/jobs-location/lagos/3">Next</a>',
+    `${pageUrl}/1`,
+  ), '');
+
+  const listing = {
+    sourceUrl: 'https://jobs.example.ng/role',
+    title: 'Accountant',
+    companyName: 'Example Ltd',
+    location: 'Lagos',
+    jobType: 'Full-Time',
+  };
+  assert.equal(deduplicateLocalListings([
+    listing,
+    { ...listing, title: 'Different title, duplicate URL' },
+    { ...listing, sourceUrl: 'https://jobs.example.ng/role-copy' },
+  ]).length, 1);
+  assert.equal(NIGERIAN_JOB_FEEDS.length, 2);
+});
+
+test('normalizes public Greenhouse and Workable postings only for Nigerian locations', () => {
+  const greenhouse = NIGERIAN_ATS_BOARDS.find(({ type }) => type === 'greenhouse');
+  const workable = NIGERIAN_ATS_BOARDS.find(({ type }) => type === 'workable');
+  const greenhouseJob = normalizePublicAtsJob({
+    id: 721,
+    title: 'Software Engineer',
+    content: '<p>Build payment products.</p>',
+    location: { name: 'Lagos, Nigeria' },
+    absolute_url: 'https://boards.greenhouse.io/moniepoint/jobs/721',
+    employment_type: 'Full-time',
+  }, greenhouse);
+  const workableJob = normalizePublicAtsJob({
+    shortcode: 'AB12CD',
+    title: 'Product Designer',
+    description: '<p>Design financial tools.</p>',
+    location: { city: 'Lagos', region: 'Lagos', country: 'Nigeria', countryCode: 'NG' },
+    workplace: 'hybrid',
+    employmentType: 'Full-time',
+  }, workable);
+
+  assert.ok(greenhouseJob);
+  assert.ok(workableJob);
+  assert.equal(greenhouseJob.companyName, 'Moniepoint');
+  assert.equal(greenhouseJob.sourceProvider, 'greenhouse:moniepoint');
+  assert.equal(workableJob.companyName, 'Kuda');
+  assert.equal(workableJob.location, 'Lagos, Lagos, Nigeria, NG');
+  assert.equal(workableJob.workplaceType, 'hybrid');
+  assert.match(workableJob.applicationLink, /apply\.workable\.com\/kuda\/j\/AB12CD/);
+  assert.equal(new Job(greenhouseJob).validateSync(), undefined);
+  assert.equal(new Job(workableJob).validateSync(), undefined);
+
+  assert.equal(normalizePublicAtsJob({
+    ...workableJob,
+    location: { city: 'London', country: 'United Kingdom', countryCode: 'GB' },
+  }, workable), null);
+});
+
+test('upserts newly discovered local jobs and dispatches each new job alert once', async () => {
+  const originalFindOne = Job.findOne;
+  const originalUpdateOne = Job.updateOne;
+  const alertedIds = [];
+  let nextId = 0;
+  Job.findOne = () => ({ select: async () => null });
+  Job.updateOne = async () => {
+    nextId += 1;
+    return { upsertedCount: 1, upsertedId: `new-job-${nextId}` };
+  };
+  try {
+    const listing = normalizeMyJobMagListing({
+      title: 'Accountant',
+      companyName: 'Example Ltd',
+      location: 'Lagos, Nigeria',
+      description: 'Manage financial reporting.',
+      detailUrl: 'https://www.myjobmag.com/job/accountant',
+    });
+    const result = await upsertLocalJobListings(
+      [listing, listing],
+      async (ids) => alertedIds.push(...ids),
+    );
+    assert.equal(result.upserted, 2);
+    assert.deepEqual(alertedIds, ['new-job-1', 'new-job-2']);
+  } finally {
+    Job.findOne = originalFindOne;
+    Job.updateOne = originalUpdateOne;
+  }
 });
 
 test('parses Hubstaff Talent remote jobs and normalizes them for the Job model', () => {
