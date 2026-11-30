@@ -540,7 +540,7 @@ export const getJobs = asyncHandler(async (req, res) => {
     { $unset: 'postedByUser' },
   );
   const [jobs, scopeCountResults] = await Promise.all([
-    Job.aggregate(pipeline),
+    Job.aggregate(pipeline).allowDiskUse(true),
     Job.aggregate([
       { $match: { $and: baseFilters } },
       {
@@ -561,7 +561,7 @@ export const getJobs = asyncHandler(async (req, res) => {
           ],
         },
       },
-    ]),
+    ]).allowDiskUse(true),
   ]);
   const scopeCountResult = scopeCountResults[0] || {};
   const scopeCounts = {

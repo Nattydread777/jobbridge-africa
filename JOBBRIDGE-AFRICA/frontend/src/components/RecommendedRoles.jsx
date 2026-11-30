@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../services/api";
 
@@ -6,23 +6,32 @@ const RecommendedRoles = () => {
   const [matches, setMatches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-
-  const loadMatches = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const { data } = await api.get("/ai/match");
-      setMatches(Array.isArray(data) ? data.slice(0, 5) : []);
-    } catch (requestError) {
-      setError(requestError.response?.data?.message || "We couldn't load profile-matched roles.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
-    void loadMatches();
-  }, [loadMatches]);
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
+    api.get("/ai/match", { signal: controller.signal })
+      .then(({ data }) => {
+        if (!Array.isArray(data)) {
+          throw new Error("The matching service returned an unexpected response.");
+        }
+        setMatches(data.slice(0, 5));
+      })
+      .catch((requestError) => {
+        if (controller.signal.aborted || requestError.code === "ERR_CANCELED") return;
+        setError(
+          requestError.response?.data?.message
+            || requestError.message
+            || "We couldn't load profile-matched roles.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [retryKey]);
 
   return (
     <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" aria-labelledby="recommended-roles-heading">
@@ -39,7 +48,7 @@ const RecommendedRoles = () => {
       {error && (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
           <span>{error}</span>
-          <button type="button" onClick={loadMatches} className="font-semibold underline">Try again</button>
+          <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="font-semibold underline">Try again</button>
         </div>
       )}
       {!loading && !error && matches.length === 0 && (

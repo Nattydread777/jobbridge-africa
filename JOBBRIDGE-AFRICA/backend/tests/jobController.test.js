@@ -3,6 +3,16 @@ import test from 'node:test';
 import Job from '../models/Job.js';
 import { getFeaturedEmployers, getJobs } from '../controllers/jobController.js';
 
+const mockAggregate = (value) => ({
+  allowDiskUse(enabled) {
+    assert.equal(enabled, true);
+    return this;
+  },
+  then(resolve, reject) {
+    return Promise.resolve(value).then(resolve, reject);
+  },
+});
+
 test('public jobs listing deduplicates before pagination and counts deduplicated results', async () => {
   const originalAggregate = Job.aggregate;
   const pipelines = [];
@@ -10,7 +20,7 @@ test('public jobs listing deduplicates before pagination and counts deduplicated
   Job.aggregate = (pipeline) => {
     pipelines.push(pipeline);
     const countFacet = pipeline.find((stage) => stage.$facet)?.$facet;
-    return Promise.resolve(countFacet
+    return mockAggregate(countFacet
       ? [{ all: [{ total: 1 }], local: [{ total: 1 }], remote: [] }]
       : [{ _id: 'job-id', title: 'Engineer', companyName: 'Example' }]);
   };
@@ -39,7 +49,7 @@ test('public jobs listing deduplicates before pagination and counts deduplicated
       let responseBody;
       Job.aggregate = (value) => {
         pipeline = value;
-        return Promise.resolve([
+        return mockAggregate([
           { _id: 'coalition', name: ' Coalition ', listingCount: 2, mostRecent: '2026-11-25', globalRemoteListings: 0 },
           { _id: 'acme-inc', name: 'Acme Inc', listingCount: 3, mostRecent: '2026-11-20', globalRemoteListings: 0 },
           { _id: 'acme--inc', name: 'Acme  Inc', listingCount: 2, mostRecent: '2026-11-26', globalRemoteListings: 1 },
@@ -84,7 +94,7 @@ test('public jobs listing deduplicates before pagination and counts deduplicated
       const pipelines = [];
       Job.aggregate = (pipeline) => {
         pipelines.push(pipeline);
-        return Promise.resolve(pipeline.some((stage) => stage.$facet)
+        return mockAggregate(pipeline.some((stage) => stage.$facet)
           ? [{ all: [], local: [], remote: [] }]
           : []);
       };

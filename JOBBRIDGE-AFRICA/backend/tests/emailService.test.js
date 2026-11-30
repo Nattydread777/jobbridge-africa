@@ -158,12 +158,16 @@ test('job digest email includes structured role details and a confirmed unsubscr
     assert.match(messages[0].text, /Posted 2 hours ago/);
     assert.match(messages[0].text, /70000–85000 GBP/);
     assert.match(messages[0].text, /Project Management/);
+    assert.match(messages[0].html, /max-width:600px;margin:0 auto/);
+    assert.match(messages[0].html, /background-color:#f1f5f9/);
+    assert.match(messages[0].html, /src="https:\/\/jobbridgeafrica\.com\/logo\.png" alt="JobBridge Africa"/);
+    assert.match(messages[0].html, /View role &amp; apply/);
     assert.match(messages[0].html, /&lt;Operations Manager&gt;/);
     assert.match(messages[0].html, /https:\/\/jobbridgeafrica\.com\/jobs\/job-123/);
     assert.match(messages[0].html, /unsubscribe-job-alerts\?token=signed-token/);
     assert.match(
       messages[0].html,
-      /<a href="https:\/\/jobbridgeafrica\.com\/unsubscribe-job-alerts\?token=signed-token">Unsubscribe from email alerts<\/a>/,
+      /<a href="https:\/\/jobbridgeafrica\.com\/unsubscribe-job-alerts\?token=signed-token" style="color:#92400e">Unsubscribe from email alerts<\/a>/,
     );
     assert.match(messages[0].text, /Unsubscribe from these alerts:/);
   } finally {
@@ -187,11 +191,13 @@ test('password reset and verification emails use Resend when it is the configure
     smtpFrom: process.env.SMTP_FROM,
     emailUser: process.env.EMAIL_USER,
     emailPass: process.env.EMAIL_PASS,
+    frontendUrl: process.env.FRONTEND_URL,
     fetch: globalThis.fetch,
   };
   const messages = [];
   process.env.RESEND_API_KEY = 'test-resend-key';
   process.env.RESEND_FROM = 'verified@example.com';
+  process.env.FRONTEND_URL = 'https://jobbridgeafrica.com';
   delete process.env.EMAIL_FROM;
   delete process.env.SMTP_FROM;
   delete process.env.EMAIL_USER;
@@ -219,6 +225,13 @@ test('password reset and verification emails use Resend when it is the configure
     assert.equal(messages[0].from, '"JobBridge Africa" <verified@example.com>');
     assert.match(messages[0].text, /reset-password\/token/);
     assert.match(messages[1].text, /verify-email\/token/);
+    for (const message of messages) {
+      assert.match(message.html, /max-width:600px;margin:0 auto/);
+      assert.match(message.html, /src="https:\/\/jobbridgeafrica\.com\/logo\.png" alt="JobBridge Africa"/);
+      assert.match(message.html, /Contact support/);
+    }
+    assert.match(messages[0].html, /Choose a new password/);
+    assert.match(messages[1].html, /Verify your email/);
   } finally {
     if (previous.apiKey === undefined) delete process.env.RESEND_API_KEY;
     else process.env.RESEND_API_KEY = previous.apiKey;
@@ -232,8 +245,27 @@ test('password reset and verification emails use Resend when it is the configure
     else process.env.EMAIL_USER = previous.emailUser;
     if (previous.emailPass === undefined) delete process.env.EMAIL_PASS;
     else process.env.EMAIL_PASS = previous.emailPass;
+    if (previous.frontendUrl === undefined) delete process.env.FRONTEND_URL;
+    else process.env.FRONTEND_URL = previous.frontendUrl;
     globalThis.fetch = previous.fetch;
   }
+});
+
+test('email action links reject non-web protocols', async () => {
+  await assert.rejects(sendPasswordResetEmail({
+    recipient: 'candidate@example.com',
+    resetUrl: 'javascript:alert(1)',
+  }), /must use HTTP or HTTPS/);
+  await assert.rejects(sendEmailVerification({
+    recipient: 'candidate@example.com',
+    verificationUrl: 'data:text/html,unsafe',
+  }), /must use HTTP or HTTPS/);
+  await assert.rejects(sendJobDigestEmail({
+    recipient: 'candidate@example.com',
+    jobs: [{ job: { _id: 'job-123' } }],
+    unsubscribeUrl: 'javascript:alert(1)',
+    listUnsubscribeUrl: 'https://api.jobbridgeafrica.com/unsubscribe',
+  }), /must use HTTP or HTTPS/);
 });
 
 test('verification delivery times out and logs provider diagnostics when Resend stalls', async () => {

@@ -37,8 +37,9 @@ const formatDate = (date) => {
   return Number.isNaN(parsed.getTime()) ? "Date unavailable" : parsed.toLocaleDateString();
 };
 
-const MyJobs = () => {
+const MyJobs = ({ embedded = false }) => {
   const { user, loading: authLoading } = useAuth();
+  const Container = embedded ? "section" : "main";
   const [appliedJobs, setAppliedJobs] = useState([]);
   const [externalApplications, setExternalApplications] = useState([]);
   const [dataOwnerId, setDataOwnerId] = useState(null);
@@ -185,11 +186,13 @@ const MyJobs = () => {
   };
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8 sm:px-8">
+    <Container className={embedded ? "w-full" : "mx-auto max-w-7xl px-4 py-8 sm:px-8"}>
       <header className="mb-6">
-        <Link to="/dashboard" className="mb-4 inline-flex items-center gap-2 text-primary hover:underline">
-          ← Back to Dashboard
-        </Link>
+        {!embedded && (
+          <Link to="/dashboard" className="mb-4 inline-flex items-center gap-2 text-primary hover:underline">
+            ← Back to Dashboard
+          </Link>
+        )}
         <h1 className="text-3xl font-bold">My Jobs</h1>
         <p className="mt-2 text-gray-600">Track applications, update your personal stage, and keep notes in one place.</p>
       </header>
@@ -355,7 +358,7 @@ const MyJobs = () => {
           </section>
         </>
       )}
-    </main>
+    </Container>
   );
 };
 

@@ -71,12 +71,13 @@ const Jobs = () => {
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    const params = new URLSearchParams(search);
-    params.set("limit", "12");
-    api
-      .get(`/jobs?${params.toString()}`, { signal: controller.signal })
-      .then((res) => {
-        const data = res.data;
+    const timer = window.setTimeout(async () => {
+      const params = new URLSearchParams(search);
+      params.set("limit", "12");
+      try {
+        const { data } = await api.get(`/jobs?${params.toString()}`, {
+          signal: controller.signal,
+        });
         const loadedJobs = Array.isArray(data) ? data : data?.jobs;
         if (!Array.isArray(loadedJobs)) {
           throw new Error("The jobs service returned an unexpected response.");
@@ -94,22 +95,30 @@ const Jobs = () => {
           },
         });
         setError("");
-        setLoading(false);
-      })
-      .catch((err) => {
+      } catch (err) {
         if (controller.signal.aborted || err.code === "ERR_CANCELED") return;
         console.error("Failed to load jobs:", err);
         const message = err.response?.data?.message
           || (err.request
             ? "We couldn’t reach the jobs service. Check your connection and try again."
-            : err.message || "Jobs could not be loaded. Please try again."            );
-            setJobs([]);
-            setError(message);
-      })
-      .finally(() => {
+            : err.message || "Jobs could not be loaded. Please try again.");
+        setJobs([]);
+        setPagination({
+          page: 1,
+          totalPages: 1,
+          total: 0,
+          nextCursor: null,
+          scopeCounts: { all: 0, local: 0, remote: 0 },
+        });
+        setError(message);
+      } finally {
         if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [search, retryKey]);
 
   const handleScopeChange = (scope) => {

@@ -293,11 +293,19 @@ export const getAiMatches = asyncHandler(async (req, res) => {
     }
     jobs = [job];
   } else {
-    jobs = await Job.find({
+    const activeJobs = await Job.find({
       $and: [
         buildEligibleActiveJobFilter(user.languages),
       ],
-    }).sort({ createdAt: -1 }).limit(200);
+    })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(200)
+      .lean();
+    const now = Date.now();
+    jobs = activeJobs.map((job) => ({
+      ...job,
+      isExpired: Boolean(job.expiryDate && new Date(job.expiryDate).getTime() <= now),
+    }));
   }
 
   res.status(200).json(rankJobsForUser(user, jobs).slice(0, 20));

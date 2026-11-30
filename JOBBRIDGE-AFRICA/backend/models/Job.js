@@ -74,6 +74,10 @@ const jobSchema = new mongoose.Schema({
   lastSeenAt: { type: Date },
 }, { timestamps: true });
 
+jobSchema.index({ createdAt: -1, _id: -1 });
+jobSchema.index({ lastSeenAt: -1, createdAt: -1 });
+jobSchema.index({ source: 1, lastSeenAt: -1, createdAt: -1 });
+
 // Virtual property to check if job is expired
 jobSchema.virtual('isExpired').get(function() {
   return Boolean(this.expiryDate && this.expiryDate.getTime() <= Date.now());

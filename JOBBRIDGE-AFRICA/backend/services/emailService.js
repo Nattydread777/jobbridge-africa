@@ -8,6 +8,49 @@ const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, (character)
   "'": '&#39;',
 }[character]));
 
+const validateWebUrl = (value, label) => {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${label} must be a valid HTTP or HTTPS URL.`);
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) {
+    throw new Error(`${label} must use HTTP or HTTPS.`);
+  }
+  return url.toString();
+};
+
+const renderEmailTemplate = (content) => {
+  const siteUrl = validateWebUrl(getFrontendBaseUrl(), 'Frontend URL');
+  const safeSiteUrl = escapeHtml(siteUrl);
+  const safeLogoUrl = escapeHtml(new URL('/logo.png', siteUrl).toString());
+  return `<!doctype html>
+    <html lang="en">
+      <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+      <body style="margin:0;padding:0;background-color:#f1f5f9;color:#334155;font-family:Arial,Helvetica,sans-serif">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f1f5f9" style="width:100%;margin:0 auto;background-color:#f1f5f9">
+          <tr><td align="center" style="padding:24px 12px">
+            <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;background-color:#ffffff">
+              <tr><td style="padding:22px 24px;border-bottom:1px solid #e2e8f0">
+                <a href="${safeSiteUrl}" style="display:inline-block;text-decoration:none">
+                  <img src="${safeLogoUrl}" alt="JobBridge Africa" width="220" style="display:block;width:220px;max-width:100%;height:auto;border:0">
+                </a>
+              </td></tr>
+              <tr><td style="padding:24px;font-size:15px;line-height:1.6;color:#334155">
+                ${content}
+              </td></tr>
+              <tr><td style="padding:18px 24px;border-top:1px solid #e2e8f0;background-color:#f8fafc;font-size:13px;line-height:1.5;color:#64748b">
+                <p style="margin:0 0 6px">© ${new Date().getFullYear()} JobBridge Africa</p>
+                <p style="margin:0"><a href="${safeSiteUrl}" style="color:#92400e;text-decoration:underline">Visit JobBridge Africa</a> · <a href="mailto:info@jobbridgeafrica.com" style="color:#92400e;text-decoration:underline">Contact support</a></p>
+              </td></tr>
+            </table>
+          </td></tr>
+        </table>
+      </body>
+    </html>`;
+};
+
 export const formatEmailFrom = (value) => {
   const configuredFrom = String(value || '').trim();
   if (!configuredFrom || /[\r\n]/.test(configuredFrom)) {
@@ -148,7 +191,10 @@ const logEmailDeliveryFailure = (provider, error) => {
 const digestListingUrl = (job) => {
   const id = job._id || job.id;
   if (!id) throw new Error('Job digest entries must have an ID.');
-  return new URL(`/jobs/${encodeURIComponent(id)}`, getFrontendBaseUrl()).toString();
+  return new URL(
+    `/jobs/${encodeURIComponent(id)}`,
+    validateWebUrl(getFrontendBaseUrl(), 'Frontend URL'),
+  ).toString();
 };
 
 export const sendJobDigestEmail = async ({
@@ -165,11 +211,11 @@ export const sendJobDigestEmail = async ({
   }
   const safeName = escapeHtml(name || 'there');
   const safeContext = escapeHtml(context);
-  const safeUnsubscribeUrl = escapeHtml(unsubscribeUrl);
-  const safeListUnsubscribeUrl = new URL(listUnsubscribeUrl);
-  if (!['http:', 'https:'].includes(safeListUnsubscribeUrl.protocol)) {
-    throw new Error('Job digest one-click unsubscribe URL must use HTTP or HTTPS.');
-  }
+  const safeUnsubscribeUrl = escapeHtml(validateWebUrl(unsubscribeUrl, 'Job digest unsubscribe URL'));
+  const safeListUnsubscribeUrl = validateWebUrl(
+    listUnsubscribeUrl,
+    'Job digest one-click unsubscribe URL',
+  );
   const entries = jobs.map(({ job }) => {
     if (!job) throw new Error('Job digest entries must include a job.');
     const title = escapeHtml(job.title || 'Job opportunity');
@@ -204,16 +250,16 @@ export const sendJobDigestEmail = async ({
         `Skills / domain: ${tagText}`,
         `Apply ↗: ${url}`,
       ].join('\n'),
-      html: `<article style="margin:20px 0;padding:20px;border:1px solid #e2e8f0;border-radius:12px">
-        <p style="margin:0;color:#64748b">${escapeHtml(posted)}</p>
-        <h2 style="margin:8px 0"><a href="${safeUrl}" style="color:#92400e">${title}</a></h2>
-        <p style="margin:0 0 12px;color:#334155">${company}</p>
-        <p><strong>Location:</strong> ${location} · ${mode}<br>
+      html: `<article style="margin:0 0 16px;padding:20px;border:1px solid #e2e8f0;border-radius:10px;background-color:#ffffff">
+        <p style="margin:0;color:#64748b;font-size:13px">${escapeHtml(posted)}</p>
+        <h2 style="margin:8px 0;font-size:20px;line-height:1.3"><a href="${safeUrl}" style="color:#92400e;text-decoration:none">${title}</a></h2>
+        <p style="margin:0 0 12px;color:#334155;font-weight:bold">${company}</p>
+        <p style="margin:0 0 12px"><strong>Location:</strong> ${location} · ${mode}<br>
           <strong>Type:</strong> ${type} · <strong>Level:</strong> ${level}<br>
           <strong>Compensation:</strong> ${compensation}</p>
-        <p><strong>Responsibilities / highlights:</strong> ${safeHighlights}</p>
-        <p><strong>Skills / domain:</strong> ${htmlTags || escapeHtml(tagText)}</p>
-        <p><a href="${safeUrl}" style="display:inline-block;padding:10px 16px;border-radius:8px;background:#b45309;color:#fff;text-decoration:none;font-weight:bold">View role &amp; apply ↗</a></p>
+        <p style="margin:0 0 12px"><strong>Responsibilities / highlights:</strong> ${safeHighlights}</p>
+        <p style="margin:0 0 16px"><strong>Skills / domain:</strong> ${htmlTags || escapeHtml(tagText)}</p>
+        <p style="margin:0"><a href="${safeUrl}" style="display:inline-block;padding:11px 16px;border-radius:8px;background-color:#b45309;color:#ffffff;text-decoration:none;font-weight:bold">View role &amp; apply</a></p>
       </article>`,
     };
   });
@@ -226,14 +272,12 @@ export const sendJobDigestEmail = async ({
     '',
     `Unsubscribe from these alerts: ${unsubscribeUrl}`,
   ].join('\n\n');
-  const html = `<main style="max-width:680px;margin:auto;font-family:Arial,sans-serif;color:#0f172a;line-height:1.55">
-    <h1 style="color:#0f172a">Roles that fit your profile</h1>
-    <p>Hello ${safeName},</p>
-    <p>${safeContext}</p>
+  const html = renderEmailTemplate(`<h1 style="margin:0 0 16px;color:#0f172a;font-size:24px;line-height:1.3">Roles that fit your profile</h1>
+    <p style="margin:0 0 12px">Hello ${safeName},</p>
+    <p style="margin:0 0 20px">${safeContext}</p>
     ${entries.map((entry) => entry.html).join('')}
-    <hr style="border:0;border-top:1px solid #e2e8f0;margin-top:28px">
-    <p style="font-size:13px;color:#64748b">You received this because you opted in to personalized JobBridge Africa job alerts. <a href="${safeUnsubscribeUrl}">Unsubscribe from email alerts</a>.</p>
-  </main>`;
+    <hr style="border:0;border-top:1px solid #e2e8f0;margin:24px 0">
+    <p style="margin:0;font-size:13px;color:#64748b">You received this because you opted in to personalized JobBridge Africa job alerts. <a href="${safeUnsubscribeUrl}" style="color:#92400e">Unsubscribe from email alerts</a>.</p>`);
 
   return sendTransactionalEmail({
     to: recipient,
@@ -388,7 +432,7 @@ export const sendEmployerApplicationNotification = async ({ recipient, job, appl
       ] : []),
       `Cover letter: ${application.coverLetter || 'No cover letter provided.'}`,
     ].join('\n'),
-    html: `<h2>New application for ${escapeHtml(job.title)}</h2>
+    html: renderEmailTemplate(`<h1 style="margin:0 0 16px;color:#0f172a;font-size:22px">New application for ${escapeHtml(job.title)}</h1>
       <p><strong>Applicant:</strong> ${name} (${email})</p>
       <p><strong>Phone:</strong> ${phone}<br><strong>Country:</strong> ${country}</p>
       <p><strong>Summary:</strong> ${summary}</p>
@@ -398,7 +442,7 @@ export const sendEmployerApplicationNotification = async ({ recipient, job, appl
       <p><strong>Resume:</strong> ${resumeUrl ? `<a href="${resumeUrl}">View candidate resume</a>` : tailoredSections ? 'A job-specific tailored CV is available in the employer dashboard.' : 'Not provided'}</p>
       ${tailoredSummary ? `<h3>Tailored CV summary</h3><p>${tailoredSummary}</p>` : ''}
       ${tailoredExperience ? `<h3>Tailored CV experience</h3>${tailoredExperience}` : ''}
-      <h3>Cover letter</h3><p>${coverLetter.replace(/\n/g, '<br>')}</p>`,
+      <h3>Cover letter</h3><p>${coverLetter.replace(/\n/g, '<br>')}</p>`),
   });
 };
 
@@ -407,7 +451,7 @@ export const sendPasswordResetEmail = async ({ recipient, name, resetUrl }) => {
     throw new Error('Password reset email requires a recipient and reset URL.');
   }
   const safeName = escapeHtml(name || 'there');
-  const safeUrl = escapeHtml(resetUrl);
+  const safeUrl = escapeHtml(validateWebUrl(resetUrl, 'Password reset URL'));
 
   return sendTransactionalEmail({
     to: recipient,
@@ -420,10 +464,11 @@ export const sendPasswordResetEmail = async ({ recipient, name, resetUrl }) => {
       '',
       'This link expires in 60 minutes and can only be used once. If you did not request this, you can ignore this email.',
     ].join('\n'),
-    html: `<p>Hello ${safeName},</p>
+    html: renderEmailTemplate(`<h1 style="margin:0 0 16px;color:#0f172a;font-size:22px">Reset your password</h1>
+      <p>Hello ${safeName},</p>
       <p>We received a request to reset the password for your JobBridge Africa account.</p>
-      <p><a href="${safeUrl}">Choose a new password</a></p>
-      <p>This link expires in 60 minutes and can only be used once. If you did not request this, you can ignore this email.</p>`,
+      <p style="margin:24px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background-color:#b45309;color:#ffffff;text-decoration:none;font-weight:bold">Choose a new password</a></p>
+      <p style="margin:0;color:#64748b;font-size:14px">This link expires in 60 minutes and can only be used once. If you did not request this, you can ignore this email.</p>`),
   });
 };
 
@@ -432,7 +477,7 @@ export const sendEmailVerification = async ({ recipient, name, verificationUrl }
     throw new Error('Email verification requires a recipient and verification URL.');
   }
   const safeName = escapeHtml(name || 'there');
-  const safeUrl = escapeHtml(verificationUrl);
+  const safeUrl = escapeHtml(validateWebUrl(verificationUrl, 'Email verification URL'));
 
   return sendTransactionalEmail({
     to: recipient,
@@ -445,9 +490,10 @@ export const sendEmailVerification = async ({ recipient, name, verificationUrl }
       '',
       'This link expires in 24 hours. If you did not create an account, you can ignore this email.',
     ].join('\n'),
-    html: `<p>Hello ${safeName},</p>
+    html: renderEmailTemplate(`<h1 style="margin:0 0 16px;color:#0f172a;font-size:22px">Verify your email</h1>
+      <p>Hello ${safeName},</p>
       <p>Confirm your email address to activate your JobBridge Africa account.</p>
-      <p><a href="${safeUrl}">Verify your email</a></p>
-      <p>This link expires in 24 hours. If you did not create an account, you can ignore this email.</p>`,
+      <p style="margin:24px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background-color:#b45309;color:#ffffff;text-decoration:none;font-weight:bold">Verify your email</a></p>
+      <p style="margin:0;color:#64748b;font-size:14px">This link expires in 24 hours. If you did not create an account, you can ignore this email.</p>`),
   });
 };

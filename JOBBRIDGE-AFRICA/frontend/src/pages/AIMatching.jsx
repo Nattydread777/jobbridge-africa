@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import api from "../services/api";
@@ -107,21 +107,41 @@ const AIMatching = () => {
   const [loading, setLoading] = useState(false);
   const [aiMatches, setAiMatches] = useState([]);
   const [error, setError] = useState("");
+  const [hasSearchedMatches, setHasSearchedMatches] = useState(false);
+  const matchingController = useRef(null);
+
+  useEffect(() => () => {
+    // Cancel an in-flight match request when leaving the page.
+    matchingController.current?.abort();
+  }, []);
 
   const runAiMatching = async () => {
     if (!isAuthenticated) {
       setError("Please login to get personalized AI matches.");
       return;
     }
+    matchingController.current?.abort();
+    const controller = new AbortController();
+    matchingController.current = controller;
+    setAiMatches([]);
+    setHasSearchedMatches(false);
     try {
       setLoading(true);
       setError("");
-      const { data } = await api.get("/ai/match");
+      const { data } = await api.get("/ai/match", { signal: controller.signal });
+      if (!Array.isArray(data)) {
+        throw new Error("The matching service returned an unexpected response.");
+      }
       setAiMatches(data);
+      setHasSearchedMatches(true);
     } catch (e) {
-      setError(e.response?.data?.message || "Failed to fetch AI matches");
+      if (controller.signal.aborted) return;
+      setError(e.response?.data?.message || e.message || "Failed to fetch AI matches");
     } finally {
-      setLoading(false);
+      if (matchingController.current === controller) {
+        matchingController.current = null;
+        if (!controller.signal.aborted) setLoading(false);
+      }
     }
   };
 
@@ -158,10 +178,13 @@ const AIMatching = () => {
                   {showDemo ? "Hide" : "Try"} AI Matching Demo
                 </button>
                 <button
+                  type="button"
                   className="bg-secondary text-white px-6 py-2 rounded hover:bg-green-700 font-semibold shadow"
                   onClick={runAiMatching}
+                  disabled={loading}
+                  aria-busy={loading}
                 >
-                  Use My Profile to Get Matches
+                  {loading ? "Finding matches…" : "Use My Profile to Get Matches"}
                 </button>
               </div>
               <span className="ml-4 text-sm text-gray-500">
@@ -234,12 +257,12 @@ const AIMatching = () => {
 
             {/* Real AI Matches */}
             {loading && (
-              <div className="p-4 bg-white rounded border mb-6">
+              <div role="status" aria-live="polite" className="p-4 bg-white rounded border mb-6">
                 Fetching your AI matches...
               </div>
             )}
             {error && (
-              <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded mb-6">
+              <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded mb-6">
                 {error}
               </div>
             )}
@@ -291,6 +314,11 @@ const AIMatching = () => {
                   ))}
                 </ul>
               </div>
+            )}
+            {hasSearchedMatches && !loading && !error && aiMatches.length === 0 && (
+              <p role="status" className="mb-6 rounded-lg border border-slate-200 bg-white p-4 text-slate-700">
+                No suitable active matches yet. Update your profile or work preferences and try again.
+              </p>
             )}
             <h2 className="text-2xl font-bold mt-8 mb-4">How It Works</h2>
             <div className="space-y-4 mb-8">

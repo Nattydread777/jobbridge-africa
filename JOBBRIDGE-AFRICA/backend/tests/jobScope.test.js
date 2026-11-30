@@ -16,6 +16,16 @@ const createResponse = () => ({
   },
 });
 
+const mockAggregate = (value) => ({
+  allowDiskUse(enabled) {
+    assert.equal(enabled, true);
+    return this;
+  },
+  then(resolve, reject) {
+    return Promise.resolve(value).then(resolve, reject);
+  },
+});
+
 const runScopedQuery = async (query) => {
   const originalAggregate = Job.aggregate;
   const pipelines = [];
@@ -23,13 +33,13 @@ const runScopedQuery = async (query) => {
   Job.aggregate = (pipeline) => {
     pipelines.push(pipeline);
     if (pipeline.some((stage) => stage.$facet)) {
-      return Promise.resolve([{
+      return mockAggregate([{
         all: [{ total: 10 }],
         local: [{ total: 4 }],
         remote: [{ total: 6 }],
       }]);
     }
-    return Promise.resolve([
+    return mockAggregate([
       { _id: 'job-id', title: 'Engineer', companyName: 'Example', location: 'Lagos, Nigeria' },
     ]);
   };

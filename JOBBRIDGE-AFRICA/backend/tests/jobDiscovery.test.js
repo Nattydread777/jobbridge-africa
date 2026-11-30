@@ -15,12 +15,22 @@ const response = () => ({
   },
 });
 
+const mockAggregate = (value) => ({
+  allowDiskUse(enabled) {
+    assert.equal(enabled, true);
+    return this;
+  },
+  then(resolve, reject) {
+    return Promise.resolve(value).then(resolve, reject);
+  },
+});
+
 test('job discovery hard-excludes restricted listings even when requested explicitly', async () => {
   const originalAggregate = Job.aggregate;
   const pipelines = [];
   Job.aggregate = (pipeline) => {
     pipelines.push(pipeline);
-    return Promise.resolve(pipeline.some((stage) => stage.$count) ? [] : []);
+    return mockAggregate(pipeline.some((stage) => stage.$count) ? [] : []);
   };
   const res = response();
 
