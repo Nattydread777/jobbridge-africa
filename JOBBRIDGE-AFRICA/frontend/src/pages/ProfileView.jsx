@@ -47,6 +47,8 @@ const ProfileView = () => {
     newsletterEnabled: false,
   });
   const [emailPreferencesError, setEmailPreferencesError] = useState("");
+  const [emailPreferencesStatus, setEmailPreferencesStatus] = useState("");
+  const [unsubscribingEmailPreferences, setUnsubscribingEmailPreferences] = useState(false);
 
   useEffect(() => {
     if (!userId || userRole !== "job_seeker") return undefined;
@@ -56,7 +58,7 @@ const ProfileView = () => {
         if (!active) return;
         setEmailPreferences({
           enabled: Boolean(data.enabled),
-          frequency: data.frequency || "daily",
+          frequency: data.frequency === "weekly" ? "weekly" : "daily",
           newsletterEnabled: Boolean(data.newsletterEnabled),
         });
         setEmailPreferencesError("");
@@ -107,6 +109,32 @@ const ProfileView = () => {
       navigate("/login");
     } catch (error) {
       console.error("Logout failed:", error);
+    }
+  };
+
+  const handleUnsubscribeEmailPreferences = async () => {
+    setEmailPreferencesError("");
+    setEmailPreferencesStatus("");
+    setUnsubscribingEmailPreferences(true);
+    try {
+      const { data } = await api.put("/job-alerts/preferences", {
+        enabled: false,
+        frequency: emailPreferences.frequency,
+        newsletterEnabled: false,
+      });
+      setEmailPreferences({
+        enabled: Boolean(data.preferences.enabled),
+        frequency: data.preferences.frequency === "weekly" ? "weekly" : "daily",
+        newsletterEnabled: Boolean(data.preferences.newsletterEnabled),
+      });
+      setEmailPreferencesStatus("You are unsubscribed from job alerts and the general newsletter.");
+      await refreshUser();
+    } catch (error) {
+      setEmailPreferencesError(
+        error.response?.data?.message || "We couldn't unsubscribe your email preferences.",
+      );
+    } finally {
+      setUnsubscribingEmailPreferences(false);
     }
   };
 
@@ -344,7 +372,7 @@ const ProfileView = () => {
             <div>
               <dt className="text-sm text-slate-500">Personalized role alerts</dt>
               <dd className="mt-1 font-semibold text-slate-900">
-                {emailPreferences.enabled ? `On · ${emailPreferences.frequency}` : "Off"}
+                {emailPreferences.enabled ? `On · ${emailPreferences.frequency === "weekly" ? "Weekly" : "Daily"}` : "Off"}
               </dd>
             </div>
             <div>
@@ -359,6 +387,19 @@ const ProfileView = () => {
           </p>
         </>
       )}
+      {emailPreferencesStatus && (
+        <p role="status" className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+          {emailPreferencesStatus}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={handleUnsubscribeEmailPreferences}
+        disabled={unsubscribingEmailPreferences || (!emailPreferences.enabled && !emailPreferences.newsletterEnabled)}
+        className="mt-5 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {unsubscribingEmailPreferences ? "Unsubscribing…" : "Unsubscribe from email updates"}
+      </button>
     </section>
   );
 

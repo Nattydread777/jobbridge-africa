@@ -160,7 +160,10 @@ test('job digest email includes structured role details and a confirmed unsubscr
     assert.match(messages[0].html, /&lt;Operations Manager&gt;/);
     assert.match(messages[0].html, /https:\/\/jobbridgeafrica\.com\/jobs\/job-123/);
     assert.match(messages[0].html, /unsubscribe-job-alerts\?token=signed-token/);
-    assert.match(messages[0].html, /Unsubscribe from email alerts/);
+    assert.match(
+      messages[0].html,
+      /<a href="https:\/\/jobbridgeafrica\.com\/unsubscribe-job-alerts\?token=signed-token">Unsubscribe from email alerts<\/a>/,
+    );
     assert.match(messages[0].text, /Unsubscribe from these alerts:/);
   } finally {
     if (previous.apiKey === undefined) delete process.env.RESEND_API_KEY;

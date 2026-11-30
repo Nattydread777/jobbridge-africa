@@ -288,7 +288,7 @@ const Profile = () => {
       setPreferredLocationsText((user.workPreferences?.preferredLocations || []).join(", "));
       setJobDigestPreferences({
         enabled: Boolean(user.jobAlertPreferences?.enabled),
-        frequency: user.jobAlertPreferences?.frequency || "daily",
+        frequency: user.jobAlertPreferences?.frequency === "weekly" ? "weekly" : "daily",
       });
       setNewsletterEnabled(Boolean(user.newsletterPreferences?.enabled));
     }
@@ -302,7 +302,7 @@ const Profile = () => {
         if (!active) return;
         setJobDigestPreferences({
           enabled: Boolean(data.enabled),
-          frequency: data.frequency || "daily",
+          frequency: data.frequency === "weekly" ? "weekly" : "daily",
         });
         setNewsletterEnabled(Boolean(data.newsletterEnabled));
       })
@@ -661,7 +661,7 @@ const Profile = () => {
       });
       setJobDigestPreferences({
         enabled: Boolean(data.preferences.enabled),
-        frequency: data.preferences.frequency || "daily",
+        frequency: data.preferences.frequency === "weekly" ? "weekly" : "daily",
       });
       setNewsletterEnabled(Boolean(data.preferences.newsletterEnabled));
       setJobDigestStatus({ type: "success", message: data.message || "Your email preferences are saved." });
@@ -670,6 +670,32 @@ const Profile = () => {
       setJobDigestStatus({
         type: "error",
         message: error.response?.data?.message || "We couldn't save your personalized alert preferences.",
+      });
+    } finally {
+      setJobDigestSubmitting(false);
+    }
+  };
+
+  const handleUnsubscribeEmailPreferences = async () => {
+    setJobDigestStatus(null);
+    setJobDigestSubmitting(true);
+    try {
+      const { data } = await api.put("/job-alerts/preferences", {
+        enabled: false,
+        frequency: jobDigestPreferences.frequency,
+        newsletterEnabled: false,
+      });
+      setJobDigestPreferences({
+        enabled: Boolean(data.preferences.enabled),
+        frequency: data.preferences.frequency === "weekly" ? "weekly" : "daily",
+      });
+      setNewsletterEnabled(Boolean(data.preferences.newsletterEnabled));
+      setJobDigestStatus({ type: "success", message: "You are unsubscribed from job alerts and the general newsletter." });
+      await refreshUser();
+    } catch (error) {
+      setJobDigestStatus({
+        type: "error",
+        message: error.response?.data?.message || "We couldn't unsubscribe your email preferences.",
       });
     } finally {
       setJobDigestSubmitting(false);
@@ -1695,7 +1721,7 @@ const Profile = () => {
                     onChange={(event) => setJobDigestPreferences((current) => ({ ...current, enabled: event.target.checked }))}
                     className="mt-1 h-4 w-4 accent-amber-600"
                   />
-                  <span><strong className="block">Email me matching roles</strong>Optional. You can turn this off here at any time or unsubscribe from a digest email.</span>
+                  <span><strong className="block">Email me matching roles</strong>Optional. Choose how often you receive profile-matched roles.</span>
                 </label>
                 <label className="mt-4 grid max-w-sm gap-1 text-sm font-semibold">
                   Frequency
@@ -1705,7 +1731,6 @@ const Profile = () => {
                     disabled={!jobDigestPreferences.enabled}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal disabled:bg-slate-100"
                   >
-                    <option value="instant">As new matches are found</option>
                     <option value="daily">Daily digest</option>
                     <option value="weekly">Weekly digest</option>
                   </select>
@@ -1722,7 +1747,7 @@ const Profile = () => {
                 <span>
                   <strong className="block">General job newsletter</strong>
                   Receive general JobBridge Africa job updates at <strong>{profile.email || user.email}</strong>.
-                  This is separate from personalized role matches; change or unsubscribe here at any time.
+                  This is separate from personalized role matches.
                 </span>
               </label>
               <p className="text-sm text-slate-500">
@@ -1741,6 +1766,14 @@ const Profile = () => {
                 className="w-fit rounded-lg bg-amber-700 px-5 py-2 font-semibold text-white hover:bg-amber-800 disabled:cursor-wait disabled:opacity-60"
               >
                 {jobDigestSubmitting ? "Saving…" : "Save alert preferences"}
+              </button>
+              <button
+                type="button"
+                onClick={handleUnsubscribeEmailPreferences}
+                disabled={jobDigestSubmitting || (!jobDigestPreferences.enabled && !newsletterEnabled)}
+                className="ml-3 w-fit rounded-lg border border-red-300 px-5 py-2 font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Unsubscribe from email updates
               </button>
             </div>
             <div className="flex gap-3 mt-6">

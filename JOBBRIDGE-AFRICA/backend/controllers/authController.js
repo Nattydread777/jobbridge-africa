@@ -25,7 +25,7 @@ import TailoredCv from '../models/TailoredCv.js';
 import JobDigestDelivery from '../models/JobDigestDelivery.js';
 import { deliverJobDigestForUser } from '../services/jobDigestService.js';
 
-const JOB_ALERT_FREQUENCIES = ['instant', 'daily', 'weekly'];
+const JOB_ALERT_FREQUENCIES = ['daily', 'weekly'];
 const RESUME_MIME_TYPES = {
   '.pdf': 'application/pdf',
   '.doc': 'application/msword',
@@ -439,7 +439,9 @@ export const getUserProfile = asyncHandler(async (req, res) => {
       workPreferences: req.user.workPreferences,
       jobAlertPreferences: {
         enabled: Boolean(req.user.jobAlertPreferences?.enabled),
-        frequency: req.user.jobAlertPreferences?.frequency || 'daily',
+        frequency: JOB_ALERT_FREQUENCIES.includes(req.user.jobAlertPreferences?.frequency)
+          ? req.user.jobAlertPreferences.frequency
+          : 'daily',
       },
       newsletterPreferences: {
         enabled: Boolean(req.user.newsletterPreferences?.enabled),
@@ -532,7 +534,9 @@ export const updateUserProfile = asyncHandler(async (req, res) => {
       workPreferences: updatedUser.workPreferences,
       jobAlertPreferences: {
         enabled: Boolean(updatedUser.jobAlertPreferences?.enabled),
-        frequency: updatedUser.jobAlertPreferences?.frequency || 'daily',
+        frequency: JOB_ALERT_FREQUENCIES.includes(updatedUser.jobAlertPreferences?.frequency)
+          ? updatedUser.jobAlertPreferences.frequency
+          : 'daily',
       },
       newsletterPreferences: {
         enabled: Boolean(updatedUser.newsletterPreferences?.enabled),

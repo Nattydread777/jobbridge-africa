@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import JobAlert from '../models/JobAlert.js';
 import User from '../models/userModel.js';
 
-const ALERT_FREQUENCIES = ['instant', 'daily', 'weekly'];
+const ALERT_FREQUENCIES = ['daily', 'weekly'];
 
 const optionalText = (value, label, maxLength, res) => {
   if (value === undefined || value === null || value === '') return '';
@@ -57,9 +57,10 @@ export const subscribeToJobAlerts = asyncHandler(async (req, res) => {
 
 export const getJobDigestPreferences = asyncHandler(async (req, res) => {
   const newsletterSubscription = await JobAlert.findOne({ email: req.user.email });
+  const savedFrequency = req.user.jobAlertPreferences?.frequency;
   res.json({
     enabled: Boolean(req.user.jobAlertPreferences?.enabled),
-    frequency: req.user.jobAlertPreferences?.frequency || 'daily',
+    frequency: ALERT_FREQUENCIES.includes(savedFrequency) ? savedFrequency : 'daily',
     newsletterEnabled: Boolean(
       req.user.newsletterPreferences?.enabled || newsletterSubscription?.isActive,
     ),
@@ -78,7 +79,7 @@ export const updateJobDigestPreferences = asyncHandler(async (req, res) => {
   }
   if (!ALERT_FREQUENCIES.includes(frequency)) {
     res.status(400);
-    throw new Error('Choose an alert frequency: instant, daily, or weekly.');
+    throw new Error('Choose an alert frequency: daily or weekly.');
   }
   if ((enabled || newsletterEnabled) && req.user.role !== 'job_seeker') {
     res.status(403);

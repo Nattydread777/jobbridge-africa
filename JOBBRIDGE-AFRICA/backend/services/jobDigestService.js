@@ -15,7 +15,6 @@ const DIGEST_INTERVAL_MS = 15 * 60 * 1000;
 const LOCK_DURATION_MS = 10 * 60 * 1000;
 const MIN_DIGEST_MATCH_SCORE = 0.6;
 const frequencyIntervals = {
-  instant: DIGEST_INTERVAL_MS,
   daily: 24 * 60 * 60 * 1000,
   weekly: 7 * 24 * 60 * 60 * 1000,
 };
@@ -39,6 +38,17 @@ export const isDigestDue = (preferences, now = new Date(), forceWelcome = false)
   return !lastCheckedAt
     || Number.isNaN(lastCheckedMilliseconds)
     || now.getTime() - lastCheckedMilliseconds >= interval;
+};
+
+const hasDueDeliveryRetry = async (userId, now) => {
+  const staleSendingCutoff = new Date(now.getTime() - LOCK_DURATION_MS);
+  return Boolean(await JobDigestDelivery.exists({
+    userId,
+    $or: [
+      { status: 'failed', nextAttemptAt: { $lte: now } },
+      { status: 'sending', updatedAt: { $lte: staleSendingCutoff } },
+    ],
+  }));
 };
 
 export const createUnsubscribeToken = (user) => {
@@ -172,12 +182,15 @@ export const deliverJobDigestForUser = async (userId, { forceWelcome = false } =
   const user = await User.findById(userId).select(privateUserFields);
   if (!user || user.role !== 'job_seeker' || user.emailVerified !== true
     || !user.jobAlertPreferences?.enabled
-    || !isRecommendationProfileReady(user)
-    || !isDigestDue(user.jobAlertPreferences, new Date(), forceWelcome)) {
+    || !isRecommendationProfileReady(user)) {
     return { sent: false, reason: 'not-due-or-not-eligible' };
   }
 
   const now = new Date();
+  const digestDue = isDigestDue(user.jobAlertPreferences, now, forceWelcome);
+  if (!digestDue && !await hasDueDeliveryRetry(user._id, now)) {
+    return { sent: false, reason: 'not-due-or-not-eligible' };
+  }
   const lockToken = randomUUID();
   const lockedUser = await claimDigestLock(user._id, lockToken, now);
   if (!lockedUser) return { sent: false, reason: 'already-locked' };

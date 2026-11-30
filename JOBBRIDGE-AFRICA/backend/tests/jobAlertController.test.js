@@ -52,6 +52,18 @@ test('updating digest frequency preserves existing unsubscribe links while opted
     );
     assert.equal(res.body.preferences.frequency, 'weekly');
     assert.equal(user.jobAlertPreferences.unsubscribeVersion, 'stable-version');
+
+    const dailyResponse = createResponse();
+    await updateJobDigestPreferences(
+      {
+        user: { _id: user._id, role: user.role, emailVerified: user.emailVerified },
+        body: { enabled: true, frequency: 'daily' },
+      },
+      dailyResponse,
+      (error) => { throw error; },
+    );
+    assert.equal(dailyResponse.body.preferences.frequency, 'daily');
+    assert.equal(user.jobAlertPreferences.frequency, 'daily');
   } finally {
     User.findById = previousFindById;
   }
@@ -130,6 +142,74 @@ test('profile preference read reflects an existing public newsletter subscriptio
     }, res, (error) => { throw error; });
 
     assert.equal(res.body.newsletterEnabled, true);
+  } finally {
+    JobAlert.findOne = previousFindOne;
+  }
+});
+
+test('profile unsubscribe disables personalized alerts and the public newsletter subscription', async () => {
+  const previousFindById = User.findById;
+  const previousNewsletterUpdate = JobAlert.updateOne;
+  const user = {
+    _id: new mongoose.Types.ObjectId(),
+    email: 'candidate@example.com',
+    role: 'job_seeker',
+    emailVerified: true,
+    jobAlertPreferences: {
+      enabled: true,
+      frequency: 'weekly',
+      unsubscribeVersion: 'active-version',
+    },
+    newsletterPreferences: { enabled: true },
+    save: async () => {},
+  };
+  let newsletterUpdate;
+  User.findById = () => ({ select: async () => user });
+  JobAlert.updateOne = async (...args) => { newsletterUpdate = args; };
+
+  try {
+    const res = createResponse();
+    await updateJobDigestPreferences({
+      user: { _id: user._id, role: user.role, emailVerified: user.emailVerified },
+      body: { enabled: false, frequency: 'weekly', newsletterEnabled: false },
+    }, res, (error) => { throw error; });
+
+    assert.equal(res.body.preferences.enabled, false);
+    assert.equal(res.body.preferences.newsletterEnabled, false);
+    assert.equal(user.jobAlertPreferences.enabled, false);
+    assert.equal(user.newsletterPreferences.enabled, false);
+    assert.notEqual(user.jobAlertPreferences.unsubscribeVersion, 'active-version');
+    assert.deepEqual(newsletterUpdate, [
+      { email: 'candidate@example.com' },
+      { $set: { isActive: false } },
+    ]);
+  } finally {
+    User.findById = previousFindById;
+    JobAlert.updateOne = previousNewsletterUpdate;
+  }
+});
+
+test('legacy instant frequency reads as daily and is rejected as a new preference', async () => {
+  const previousFindOne = JobAlert.findOne;
+  JobAlert.findOne = async () => null;
+  try {
+    const res = createResponse();
+    await getJobDigestPreferences({
+      user: {
+        email: 'candidate@example.com',
+        newsletterPreferences: { enabled: false },
+        jobAlertPreferences: { enabled: true, frequency: 'instant' },
+      },
+    }, res, (error) => { throw error; });
+    assert.equal(res.body.frequency, 'daily');
+    await assert.rejects(updateJobDigestPreferences({
+      user: {
+        _id: new mongoose.Types.ObjectId(),
+        role: 'job_seeker',
+        emailVerified: true,
+      },
+      body: { enabled: true, frequency: 'instant' },
+    }, createResponse(), (error) => { throw error; }), /Choose an alert frequency: daily or weekly/);
   } finally {
     JobAlert.findOne = previousFindOne;
   }

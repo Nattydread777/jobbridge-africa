@@ -416,6 +416,33 @@ const Home = () => {
         </div>
       </section>
 
+      <section aria-labelledby="job-alerts-how-it-works" className="mx-auto max-w-7xl px-6 pb-12 md:px-8">
+        <div className="rounded-3xl border border-amber-200 bg-white p-6 shadow-sm sm:p-8">
+          <div className="max-w-2xl">
+            <p className="text-sm font-bold uppercase tracking-wide text-terracotta">A better way to find your next role</p>
+            <h2 id="job-alerts-how-it-works" className="mt-2 text-3xl font-black text-charcoal">How job matching works</h2>
+            <p className="mt-3 text-slate-600">Set your preferences once, then review relevant roles on your schedule.</p>
+          </div>
+          <ol className="mt-7 grid gap-4 md:grid-cols-4">
+            {[
+              ["1", "Build your profile", "Add your skills, experience, target roles, and preferred locations."],
+              ["2", "Get matched", "Rule-based matching ranks active, eligible jobs against your profile."],
+              ["3", "Choose your cadence", "Opt in to daily or weekly job-match email alerts."],
+              ["4", "Apply or unsubscribe", "Open a listing to apply, or unsubscribe from email updates any time."],
+            ].map(([step, title, detail]) => (
+              <li key={step} className="rounded-2xl bg-slate-50 p-5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-amber-400 font-black text-charcoal">{step}</span>
+                <h3 className="mt-4 font-bold text-charcoal">{title}</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-600">{detail}</p>
+              </li>
+            ))}
+          </ol>
+          <Link to="/profile?tab=alerts" className="mt-6 inline-flex rounded-lg bg-terracotta px-5 py-3 font-semibold text-white hover:bg-terracotta-dark">
+            Manage job alerts
+          </Link>
+        </div>
+      </section>
+
       <section className="mx-auto grid max-w-7xl gap-6 px-6 py-12 md:grid-cols-2 md:px-8">
         <article className="rounded-3xl bg-charcoal p-8 text-white shadow-lg">
           <p className="text-sm font-bold uppercase tracking-[0.16em] text-amber-300">

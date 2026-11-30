@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import jwt from 'jsonwebtoken';
+import Job from '../models/Job.js';
+import JobDigestDelivery from '../models/JobDigestDelivery.js';
+import User from '../models/userModel.js';
 import {
   createUnsubscribeToken,
+  deliverJobDigestForUser,
   isDigestDue,
   selectPersonalizedDigestJobs,
 } from '../services/jobDigestService.js';
@@ -14,13 +18,18 @@ const createJob = (job) => ({
   },
 });
 
-test('digest cadence supports instant, daily, weekly, and first welcome sends', () => {
+test('digest cadence honors daily and weekly sends and allows retries before the next successful send', () => {
   const now = new Date('2026-03-01T12:00:00.000Z');
   const checkedAt = new Date('2026-03-01T11:00:00.000Z');
+  const yesterday = new Date('2026-02-28T12:00:00.000Z');
+  const lastWeek = new Date('2026-02-22T12:00:00.000Z');
 
-  assert.equal(isDigestDue({ frequency: 'instant', lastDigestCheckAt: checkedAt }, now), true);
+  assert.equal(isDigestDue({ frequency: 'daily', lastDigestAt: checkedAt }, now), false);
+  assert.equal(isDigestDue({ frequency: 'daily', lastDigestAt: yesterday }, now), true);
+  assert.equal(isDigestDue({ frequency: 'weekly', lastDigestCheckAt: yesterday }, now), false);
+  assert.equal(isDigestDue({ frequency: 'weekly', lastDigestAt: lastWeek }, now), true);
   assert.equal(isDigestDue({ frequency: 'daily', lastDigestCheckAt: checkedAt }, now), false);
-  assert.equal(isDigestDue({ frequency: 'weekly', lastDigestCheckAt: checkedAt }, now), false);
+  assert.equal(isDigestDue({ frequency: 'instant', lastDigestAt: checkedAt }, now), false);
   assert.equal(isDigestDue({ frequency: 'daily' }, now, true), true);
 });
 
@@ -111,5 +120,118 @@ test('unsubscribe tokens are signed for one user and alert purpose', () => {
   } finally {
     if (previousSecret === undefined) delete process.env.JOB_ALERT_UNSUBSCRIBE_SECRET;
     else process.env.JOB_ALERT_UNSUBSCRIBE_SECRET = previousSecret;
+  }
+});
+
+test('due failed delivery retries cadence and sends matched jobs to the registered email', async () => {
+  const previousMethods = {
+    userFindById: User.findById,
+    userFindOneAndUpdate: User.findOneAndUpdate,
+    userUpdateOne: User.updateOne,
+    userExists: User.exists,
+    jobFind: Job.find,
+    deliveryFind: JobDigestDelivery.find,
+    deliveryExists: JobDigestDelivery.exists,
+    deliveryBulkWrite: JobDigestDelivery.bulkWrite,
+    deliveryUpdateMany: JobDigestDelivery.updateMany,
+  };
+  const environmentKeys = [
+    'JOB_ALERT_UNSUBSCRIBE_SECRET',
+    'FRONTEND_URL',
+    'BACKEND_URL',
+    'RESEND_API_KEY',
+    'RESEND_FROM',
+  ];
+  const previousEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
+  const previousFetch = globalThis.fetch;
+  const now = new Date();
+  const user = {
+    _id: 'candidate-123',
+    email: 'registered@example.com',
+    name: 'Candidate',
+    role: 'job_seeker',
+    emailVerified: true,
+    country: 'Kenya',
+    languages: ['English'],
+    skills: ['Financial Analysis', 'Excel', 'SQL'],
+    skillGroups: { core: ['Financial Analysis'], tools: ['Excel'], technical: ['SQL'] },
+    experience: [{
+      position: 'Financial Analyst',
+      startDate: '2020-01-01',
+      endDate: 'Present',
+      description: 'Financial analysis, forecasting, Excel reporting, and SQL analysis.',
+    }],
+    workPreferences: {
+      targetRoles: ['Financial Analyst'],
+      workModes: ['Remote'],
+      preferredLocations: [],
+    },
+    jobAlertPreferences: {
+      enabled: true,
+      frequency: 'daily',
+      unsubscribeVersion: 'active-version',
+      lastDigestCheckAt: now,
+    },
+  };
+  const matchingJob = createJob({
+    _id: 'matching-role',
+    title: 'Financial Analyst',
+    location: 'Worldwide remote',
+    isRemote: true,
+    isWorldwideRemote: true,
+    workplaceType: 'remote',
+    description: 'Perform financial analysis, forecasting, and reporting.',
+    requirements: 'Financial Analysis, Excel, and SQL.',
+    pubDate: now,
+    source: 'aggregated',
+  });
+  const sentMessages = [];
+  user.jobAlertPreferences.lastDigestCheckAt = now;
+
+  process.env.JOB_ALERT_UNSUBSCRIBE_SECRET = 'test-alert-secret';
+  process.env.FRONTEND_URL = 'https://jobbridgeafrica.com';
+  process.env.BACKEND_URL = 'https://api.jobbridgeafrica.com';
+  process.env.RESEND_API_KEY = 'test-resend-key';
+  process.env.RESEND_FROM = 'verified@example.com';
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    sentMessages.push(JSON.parse(options.body));
+    return { ok: true, json: async () => ({ id: 'digest-email' }) };
+  };
+  const userQuery = { select: async () => user };
+  User.findById = () => userQuery;
+  User.findOneAndUpdate = () => ({ select: async () => user });
+  User.updateOne = async () => ({ modifiedCount: 1 });
+  User.exists = async () => true;
+  Job.find = () => ({
+    sort() { return this; },
+    limit: async () => [matchingJob],
+  });
+  JobDigestDelivery.find = () => ({ select: async () => [] });
+  JobDigestDelivery.exists = async () => true;
+  JobDigestDelivery.bulkWrite = async () => ({});
+  JobDigestDelivery.updateMany = async () => ({ modifiedCount: 1 });
+
+  try {
+    const result = await deliverJobDigestForUser(user._id);
+    assert.deepEqual(result, { sent: true, count: 1 });
+    assert.equal(sentMessages.length, 1);
+    assert.equal(sentMessages[0].to, user.email);
+    assert.equal(sentMessages[0].headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+  } finally {
+    User.findById = previousMethods.userFindById;
+    User.findOneAndUpdate = previousMethods.userFindOneAndUpdate;
+    User.updateOne = previousMethods.userUpdateOne;
+    User.exists = previousMethods.userExists;
+    Job.find = previousMethods.jobFind;
+    JobDigestDelivery.find = previousMethods.deliveryFind;
+    JobDigestDelivery.exists = previousMethods.deliveryExists;
+    JobDigestDelivery.bulkWrite = previousMethods.deliveryBulkWrite;
+    JobDigestDelivery.updateMany = previousMethods.deliveryUpdateMany;
+    environmentKeys.forEach((key) => {
+      if (previousEnvironment[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnvironment[key];
+    });
+    globalThis.fetch = previousFetch;
   }
 });
