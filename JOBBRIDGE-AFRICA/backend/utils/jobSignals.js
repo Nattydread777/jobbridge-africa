@@ -4,6 +4,7 @@ const RESTRICTION_CONTEXT = String.raw`(?:only|restricted|limited|resident|resid
 export const REGION_RESTRICTION_PATTERN = String.raw`(?:\b(?:${NON_AFRICAN_REGION})\b.{0,45}\b${RESTRICTION_CONTEXT}\b|\b${RESTRICTION_CONTEXT}\b.{0,45}\b(?:${NON_AFRICAN_REGION})\b|\bfederal(?:\s+government)?\s+(?:role|position|job|agency|contract|clearance)\b|\bcitizenship required\b|\bactive security clearance\b)`;
 export const REGION_LOCATION_PATTERN = String.raw`^\s*[(),]*\s*(?:remote\s*[-–:,()]?\s*(?:(?:in|within|from)\s*)?)?(?:${NON_AFRICAN_REGION})(?:\s*[-–:,()]?\s*(?:only|remote))?\s*[(),]*\s*$`;
 export const AFRICA_REGION_PATTERN = String.raw`\b(?:africa|algeria|angola|benin|botswana|burkina faso|burundi|cabo verde|cameroon|central african republic|chad|comoros|democratic republic of the congo|djibouti|egypt|equatorial guinea|eritrea|eswatini|ethiopia|gabon|gambia|ghana|guinea|guinea-bissau|ivory coast|kenya|lesotho|liberia|libya|madagascar|malawi|mali|mauritania|mauritius|morocco|mozambique|namibia|niger|nigeria|republic of the congo|rwanda|sao tome and principe|senegal|seychelles|sierra leone|somalia|south africa|south sudan|sudan|tanzania|togo|tunisia|uganda|zambia|zimbabwe)\b`;
+export const AFRICA_CITY_PATTERN = String.raw`\b(?:abidjan|abuja|accra|addis ababa|algiers|alexandria|antananarivo|asmara|bamako|bahir dar|bangui|banjul|bata|beira|benghazi|bissau|blantyre|bobo-dioulasso|brazzaville|bujumbura|bulawayo|cairo|calabar|cape town|casablanca|conakry|cotonou|dakar|dar es salaam|djibouti city|dodoma|douala|durban|entebbe|francistown|freetown|gaborone|gitega|harare|huambo|ibadan|johannesburg|juba|kampala|kano|khartoum|kigali|kinshasa|kisumu|kitwe|kumasi|lagos|libreville|lilongwe|lome|luanda|lubumbashi|lusaka|malabo|manzini|maputo|marrakesh|maseru|mbabane|mindelo|mombasa|monrovia|mogadishu|moroni|n'djamena|nairobi|nakuru|niamey|nouakchott|omdurman|oran|ouagadougou|port harcourt|port louis|port-gentil|pointe-noire|porto-novo|praia|pretoria|rabat|saint-louis|sao tome|serekunda|sfax|takoradi|toamasina|tripoli|tunis|victoria|warri|windhoek|yaounde|yamoussoukro|zanzibar)\b`;
 export const AFRICA_COUNTRY_CODE_PATTERN = String.raw`(?:^\s*(?:DZ|AO|BJ|BW|BF|BI|CV|CM|CF|TD|KM|CG|CD|CI|DJ|EG|GQ|ER|SZ|ET|GA|GM|GH|GN|GW|KE|LS|LR|LY|MG|MW|ML|MR|MU|MA|MZ|NE|NG|RW|ST|SN|SC|SL|SO|ZA|SS|SD|TZ|TG|TN|UG|ZM|ZW)\s*$|[,(·/]\s*(?:DZ|AO|BJ|BW|BF|BI|CV|CM|CF|TD|KM|CG|CD|CI|DJ|EG|GQ|ER|SZ|ET|GA|GM|GH|GN|GW|KE|LS|LR|LY|MG|MW|ML|MR|MU|MA|MZ|NE|NG|RW|ST|SN|SC|SL|SO|ZA|SS|SD|TZ|TG|TN|UG|ZM|ZW)\s*(?:[),·/]|$))`;
 export const WORLDWIDE_PATTERN = String.raw`\b(?:worldwide|global(?:ly)?|anywhere|any location|no geographic restrictions)\b`;
 export const GLOBAL_SCOPE_EXCEPTION_PATTERN = String.raw`(?:\b(?:worldwide|global(?:ly)?|anywhere)\b.{0,60}\b(?:except|excluding|not available in|not open to)\b|\b(?:except|excluding|not available in|not open to)\b.{0,60}\b(?:worldwide|global(?:ly)?|anywhere)\b)`;
@@ -95,6 +96,7 @@ export const isRegionRestrictedJob = (job) => {
   const closedLocationRequirement = new RegExp(CLOSED_LOCATION_REQUIREMENT_PATTERN, 'i').test(allText);
   const locationNamesAfricaOrEmea = locationValues.some((value) => (
     new RegExp(AFRICA_REGION_PATTERN, 'i').test(value)
+    || new RegExp(AFRICA_CITY_PATTERN, 'i').test(value)
     || new RegExp(AFRICA_EMEA_PATTERN, 'i').test(value)
     || new RegExp(AFRICA_COUNTRY_CODE_PATTERN, 'i').test(value)
   ));
@@ -162,6 +164,7 @@ export const deriveJobSignals = (job) => {
   );
   const africaLocation = locationValues.some((value) => (
     new RegExp(AFRICA_REGION_PATTERN, 'i').test(value)
+    || new RegExp(AFRICA_CITY_PATTERN, 'i').test(value)
     || new RegExp(AFRICA_COUNTRY_CODE_PATTERN, 'i').test(value)
   ));
   const africaRemoteScope = remote && (
@@ -213,6 +216,7 @@ export const buildRegionRestrictedJobFilter = () => ({
           $nor: [
             ...['locationRestriction', 'location'].flatMap((field) => [
               { [field]: { $regex: AFRICA_REGION_PATTERN, $options: 'i' } },
+              { [field]: { $regex: AFRICA_CITY_PATTERN, $options: 'i' } },
               { [field]: { $regex: AFRICA_EMEA_PATTERN, $options: 'i' } },
               { [field]: { $regex: AFRICA_COUNTRY_CODE_PATTERN, $options: 'i' } },
             ]),
@@ -275,6 +279,8 @@ export const buildGeographicallyEligibleJobFilter = () => ({
           $or: [
             { locationRestriction: { $regex: AFRICA_REGION_PATTERN, $options: 'i' } },
             { location: { $regex: AFRICA_REGION_PATTERN, $options: 'i' } },
+            { locationRestriction: { $regex: AFRICA_CITY_PATTERN, $options: 'i' } },
+            { location: { $regex: AFRICA_CITY_PATTERN, $options: 'i' } },
             { locationRestriction: { $regex: AFRICA_COUNTRY_CODE_PATTERN, $options: 'i' } },
             { location: { $regex: AFRICA_COUNTRY_CODE_PATTERN, $options: 'i' } },
           ],
@@ -355,6 +361,8 @@ export const buildEligibilityScopeFilter = (scope) => {
             { location: { $regex: AFRICA_EMEA_PATTERN, $options: 'i' } },
             { locationRestriction: { $regex: AFRICA_REGION_PATTERN, $options: 'i' } },
             { location: { $regex: AFRICA_REGION_PATTERN, $options: 'i' } },
+            { locationRestriction: { $regex: AFRICA_CITY_PATTERN, $options: 'i' } },
+            { location: { $regex: AFRICA_CITY_PATTERN, $options: 'i' } },
             { locationRestriction: { $regex: AFRICA_COUNTRY_CODE_PATTERN, $options: 'i' } },
             { location: { $regex: AFRICA_COUNTRY_CODE_PATTERN, $options: 'i' } },
             ...TEXT_FIELDS.map((field) => ({
@@ -413,6 +421,8 @@ export const africaRelevanceExpression = () => {
     $or: [
       isMatch(fieldExpression('locationRestriction'), AFRICA_REGION_PATTERN),
       isMatch(fieldExpression('location'), AFRICA_REGION_PATTERN),
+      isMatch(fieldExpression('locationRestriction'), AFRICA_CITY_PATTERN),
+      isMatch(fieldExpression('location'), AFRICA_CITY_PATTERN),
       isMatch(fieldExpression('locationRestriction'), AFRICA_COUNTRY_CODE_PATTERN),
       isMatch(fieldExpression('location'), AFRICA_COUNTRY_CODE_PATTERN),
     ],

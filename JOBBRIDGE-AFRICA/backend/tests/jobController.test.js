@@ -9,11 +9,10 @@ test('public jobs listing deduplicates before pagination and counts deduplicated
   let responseBody;
   Job.aggregate = (pipeline) => {
     pipelines.push(pipeline);
-    return Promise.resolve(
-      pipeline.some((stage) => stage.$count)
-        ? [{ total: 1 }]
-        : [{ _id: 'job-id', title: 'Engineer', companyName: 'Example' }],
-    );
+    const countFacet = pipeline.find((stage) => stage.$facet)?.$facet;
+    return Promise.resolve(countFacet
+      ? [{ all: [{ total: 1 }], local: [{ total: 1 }], remote: [] }]
+      : [{ _id: 'job-id', title: 'Engineer', companyName: 'Example' }]);
   };
 
   try {
@@ -85,7 +84,9 @@ test('public jobs listing deduplicates before pagination and counts deduplicated
       const pipelines = [];
       Job.aggregate = (pipeline) => {
         pipelines.push(pipeline);
-        return Promise.resolve(pipeline.some((stage) => stage.$count) ? [{ total: 0 }] : []);
+        return Promise.resolve(pipeline.some((stage) => stage.$facet)
+          ? [{ all: [], local: [], remote: [] }]
+          : []);
       };
 
       try {
@@ -112,7 +113,10 @@ test('public jobs listing deduplicates before pagination and counts deduplicated
     assert.equal(responseBody.totalPages, 1);
     assert.equal(pipelines.length, 2);
 
-    for (const pipeline of pipelines) {
+    const listPipeline = pipelines.find((pipeline) => pipeline.some((stage) => stage.$skip !== undefined));
+    const countPipeline = pipelines.find((pipeline) => pipeline.some((stage) => stage.$facet));
+    const countBranches = Object.values(countPipeline.find((stage) => stage.$facet).$facet);
+    for (const pipeline of [listPipeline, ...countBranches]) {
       const deduplicationStage = pipeline.find((stage) => stage.$addFields?._deduplicationKey);
       assert.ok(deduplicationStage);
       assert.ok(deduplicationStage.$addFields._deduplicationKey.title.$toLower);
@@ -124,7 +128,6 @@ test('public jobs listing deduplicates before pagination and counts deduplicated
       assert.ok(pipeline.some((stage) => stage.$group?._id === '$_deduplicationKey'));
     }
 
-    const listPipeline = pipelines.find((pipeline) => pipeline.some((stage) => stage.$skip !== undefined));
     const groupIndex = listPipeline.findIndex((stage) => stage.$group);
     const skipIndex = listPipeline.findIndex((stage) => stage.$skip !== undefined);
     assert.ok(groupIndex < skipIndex);

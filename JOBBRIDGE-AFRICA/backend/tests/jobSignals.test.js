@@ -36,6 +36,10 @@ test('classifies worldwide, Africa-friendly, and region-restricted roles', () =>
     location: 'Lagos, NG',
   }).eligibilityScope, 'africa_friendly');
   assert.equal(deriveJobSignals({
+    workplaceType: 'on-site',
+    location: 'Lagos',
+  }).eligibilityScope, 'africa_friendly');
+  assert.equal(deriveJobSignals({
     isRemote: true,
     location: 'St Louis',
   }).eligibilityScope, 'unspecified');
@@ -64,6 +68,11 @@ test('classifies worldwide, Africa-friendly, and region-restricted roles', () =>
     location: 'United States',
     locationRestriction: 'United States',
   }), true);
+  assert.equal(isRegionRestrictedJob({
+    workplaceType: 'on-site',
+    location: 'Lagos',
+    description: 'Must be based in Lagos.',
+  }), false);
 });
 
 test('builds scope and timezone filters without mixing restricted roles into Africa-friendly results', () => {
@@ -82,6 +91,8 @@ test('geographic eligibility keeps Africa and worldwide remote roles but rejects
     { isRemote: true, location: 'Remote - Africa' },
     { isRemote: true, location: 'EMEA remote' },
     { workplaceType: 'on-site', location: 'Nairobi, Kenya' },
+    { workplaceType: 'on-site', location: 'Lagos' },
+    { workplaceType: 'hybrid', location: 'Accra' },
   ];
   const restrictedJobs = [
     { isRemote: true, location: 'Remote - United States only' },

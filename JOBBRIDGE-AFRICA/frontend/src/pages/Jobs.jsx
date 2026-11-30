@@ -9,12 +9,19 @@ const Jobs = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retryKey, setRetryKey] = useState(0);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0, nextCursor: null });
+  const [pagination, setPagination] = useState({
+    page: 1,
+    totalPages: 1,
+    total: 0,
+    nextCursor: null,
+    scopeCounts: { all: 0, local: 0, remote: 0 },
+  });
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Filter states
   const [filters, setFilters] = useState({
     search: searchParams.get("search") || searchParams.get("q") || "",
+    scope: searchParams.get("scope") || "all",
     company: searchParams.get("company") || "",
     location: searchParams.get("location") || "",
     country: searchParams.get("country") || "",
@@ -41,6 +48,7 @@ const Jobs = () => {
     const seniority = params.get("seniority") || "";
     setFilters({
       search: params.get("q") || params.get("search") || "",
+      scope: params.get("scope") || "all",
       company: params.get("company") || "",
       location: params.get("location") || "",
       country: params.get("country") || "",
@@ -79,6 +87,11 @@ const Jobs = () => {
           totalPages: data.totalPages || 1,
           total: data.total ?? loadedJobs.length,
           nextCursor: data.nextCursor || null,
+          scopeCounts: {
+            all: data.scopeCounts?.all ?? data.total ?? loadedJobs.length,
+            local: data.scopeCounts?.local ?? 0,
+            remote: data.scopeCounts?.remote ?? 0,
+          },
         });
         setError("");
         setLoading(false);
@@ -98,6 +111,15 @@ const Jobs = () => {
       });
     return () => controller.abort();
   }, [search, retryKey]);
+
+  const handleScopeChange = (scope) => {
+    const params = new URLSearchParams(searchParams);
+    if (scope === "all") params.delete("scope");
+    else params.set("scope", scope);
+    params.delete("cursor");
+    params.set("page", "1");
+    setSearchParams(params);
+  };
 
   const handleFilterChange = (key, value) => {
     const legacyNonRemote = key === "workplaceType" && value === "non-remote";
@@ -121,7 +143,7 @@ const Jobs = () => {
     // Update URL params
     const params = new URLSearchParams();
     Object.entries(newFilters).forEach(([k, v]) => {
-      if (!v || k === "experience" || k === "isRemote" || k === "country" || k === "city") return;
+      if (!v || k === "experience" || k === "isRemote" || k === "country" || k === "city" || (k === "scope" && v === "all")) return;
       params.set(k === "search" ? "q" : k, v);
     });
     if (newFilters.country && !newFilters.location) params.set("country", newFilters.country);
@@ -172,6 +194,7 @@ const Jobs = () => {
   const resetFilters = () => {
     setFilters({
       search: "",
+      scope: "all",
       company: "",
       location: "",
       country: "",
@@ -459,6 +482,31 @@ const Jobs = () => {
           <h2 className="text-2xl font-bold mb-4">
             Available Jobs {!loading && `(${pagination.total})`}
           </h2>
+          <nav aria-label="Job scope filters" className="mb-5 grid grid-cols-1 gap-2 rounded-xl bg-slate-100 p-1.5 sm:grid-cols-3">
+            {[
+              { value: "all", label: "All Jobs", count: pagination.scopeCounts.all },
+              { value: "local", label: "Nigeria & Local Onsite", count: pagination.scopeCounts.local },
+              { value: "remote", label: "Worldwide Remote", count: pagination.scopeCounts.remote },
+            ].map(({ value, label, count }) => {
+              const isSelected = (searchParams.get("scope") || "all") === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => handleScopeChange(value)}
+                  className={`flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                    isSelected ? "bg-white text-primary shadow-sm" : "text-slate-700 hover:bg-white/70"
+                  }`}
+                >
+                  <span>{label}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-xs ${isSelected ? "bg-primary/10 text-primary" : "bg-white text-slate-600"}`}>
+                    {count.toLocaleString()}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
           {error ? (
             <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-6 text-red-800">
               <h3 className="font-bold">Jobs are temporarily unavailable</h3>

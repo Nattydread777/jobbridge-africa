@@ -4,7 +4,11 @@ import Job from '../models/Job.js';
 import JobOutboundClick from '../models/JobOutboundClick.js';
 import User from '../models/userModel.js';
 import JobReport from '../models/JobReport.js';
-import { buildActiveJobFilter, buildEligibleActiveJobFilter } from '../utils/jobFilters.js';
+import {
+  buildActiveJobFilter,
+  buildEligibleActiveJobFilter,
+  buildJobScopeFilter,
+} from '../utils/jobFilters.js';
 import {
   africaRelevanceExpression,
   buildEligibleJobFilter,
@@ -220,6 +224,7 @@ export const getJobs = asyncHandler(async (req, res) => {
   const {
     q,
     search,
+    scope,
     company,
     eligibilityScope,
     timezonePolicy,
@@ -241,6 +246,11 @@ export const getJobs = asyncHandler(async (req, res) => {
   } = req.query;
   const pageNumber = Math.max(1, Number.parseInt(page, 10) || 1);
   const pageSize = Math.min(50, Math.max(1, Number.parseInt(limit, 10) || 12));
+  const selectedScope = String(scope || 'all').trim().toLowerCase();
+  if (!['all', 'local', 'remote'].includes(selectedScope)) {
+    res.status(400);
+    throw new Error('scope must be all, local, or remote');
+  }
   const remoteFilter = parseBoolean(isRemote !== undefined ? isRemote : remote, 'remote', res);
   const selectedWorkplace = workplaceType === undefined
     ? undefined
@@ -396,7 +406,8 @@ export const getJobs = asyncHandler(async (req, res) => {
       ],
     });
   }
-  const countFilters = [...filters];
+  const baseFilters = [...filters];
+  if (selectedScope !== 'all') filters.push(buildJobScopeFilter(selectedScope));
 
   let cursorValue;
   if (cursor) {
@@ -528,15 +539,37 @@ export const getJobs = asyncHandler(async (req, res) => {
     },
     { $unset: 'postedByUser' },
   );
-  const [jobs, totalCounts] = await Promise.all([
+  const [jobs, scopeCountResults] = await Promise.all([
     Job.aggregate(pipeline),
     Job.aggregate([
-      { $match: { $and: countFilters } },
-      ...jobDeduplicationStages(),
-      { $count: 'total' },
+      { $match: { $and: baseFilters } },
+      {
+        $facet: {
+          all: [
+            ...jobDeduplicationStages(),
+            { $count: 'total' },
+          ],
+          local: [
+            { $match: buildJobScopeFilter('local') },
+            ...jobDeduplicationStages(),
+            { $count: 'total' },
+          ],
+          remote: [
+            { $match: buildJobScopeFilter('remote') },
+            ...jobDeduplicationStages(),
+            { $count: 'total' },
+          ],
+        },
+      },
     ]),
   ]);
-  const total = totalCounts[0]?.total || 0;
+  const scopeCountResult = scopeCountResults[0] || {};
+  const scopeCounts = {
+    all: scopeCountResult.all?.[0]?.total || 0,
+    local: scopeCountResult.local?.[0]?.total || 0,
+    remote: scopeCountResult.remote?.[0]?.total || 0,
+  };
+  const total = scopeCounts[selectedScope];
   const hasMore = jobs.length > pageSize;
   if (hasMore) jobs.pop();
   const lastJob = jobs[jobs.length - 1];
@@ -553,6 +586,7 @@ export const getJobs = asyncHandler(async (req, res) => {
     page: pageNumber,
     limit: pageSize,
     total,
+    scopeCounts,
     totalPages: Math.ceil(total / pageSize),
     nextCursor,
   });

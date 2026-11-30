@@ -1,4 +1,11 @@
-import { buildEligibleJobFilter } from './jobSignals.js';
+import {
+  AFRICA_COUNTRY_CODE_PATTERN,
+  AFRICA_CITY_PATTERN,
+  AFRICA_REGION_PATTERN,
+  WORLDWIDE_PATTERN,
+  buildEligibleJobFilter,
+  buildEligibilityScopeFilter,
+} from './jobSignals.js';
 
 export const MAX_FEED_JOB_AGE_DAYS = 30;
 
@@ -53,3 +60,59 @@ export const buildEligibleActiveJobFilter = (languages = [], now = new Date()) =
     buildEligibleJobFilter(languages),
   ],
 });
+
+export const buildJobScopeFilter = (scope) => {
+  if (scope === 'local') {
+    return {
+      $and: [
+        {
+          $or: [
+            { workplaceType: { $in: ['hybrid', 'on-site'] } },
+            { workplaceType: { $exists: false } },
+          ],
+        },
+        { workplaceType: { $ne: 'remote' } },
+        { isRemote: { $ne: true } },
+        { isWorldwideRemote: { $ne: true } },
+        { jobType: { $ne: 'Remote' } },
+        { eligibilityScope: { $ne: 'worldwide' } },
+        {
+          $nor: [
+            { location: { $regex: WORLDWIDE_PATTERN, $options: 'i' } },
+            { locationRestriction: { $regex: WORLDWIDE_PATTERN, $options: 'i' } },
+          ],
+        },
+        {
+          $or: ['location', 'locationRestriction'].flatMap((field) => [
+            { [field]: { $regex: AFRICA_REGION_PATTERN, $options: 'i' } },
+            { [field]: { $regex: AFRICA_CITY_PATTERN, $options: 'i' } },
+            { [field]: { $regex: AFRICA_COUNTRY_CODE_PATTERN, $options: 'i' } },
+          ]),
+        },
+      ],
+    };
+  }
+
+  if (scope === 'remote') {
+    return {
+      $and: [
+        {
+          $or: [
+            { isRemote: true },
+            { isWorldwideRemote: true },
+            { workplaceType: 'remote' },
+            { jobType: 'Remote' },
+          ],
+        },
+        {
+          $or: [
+            buildEligibilityScopeFilter('worldwide'),
+            buildEligibilityScopeFilter('africa_friendly'),
+          ],
+        },
+      ],
+    };
+  }
+
+  return null;
+};

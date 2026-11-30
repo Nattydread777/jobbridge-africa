@@ -271,6 +271,20 @@ const Home = () => {
                     Post a Job
                   </Link>
                 </div>
+                <div className="mt-2 flex flex-col items-center justify-center gap-1.5 px-2 sm:flex-row">
+                  <Link
+                    to="/jobs?scope=local"
+                    className="inline-flex w-full items-center justify-center rounded-md border border-white/70 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/10 sm:w-auto md:px-4 md:py-2 md:text-sm"
+                  >
+                    Nigeria &amp; Local Onsite Roles
+                  </Link>
+                  <Link
+                    to="/jobs?scope=remote"
+                    className="inline-flex w-full items-center justify-center rounded-md border border-white/70 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/10 sm:w-auto md:px-4 md:py-2 md:text-sm"
+                  >
+                    Worldwide Remote Roles
+                  </Link>
+                </div>
               </div>
             </div>
           </div>
