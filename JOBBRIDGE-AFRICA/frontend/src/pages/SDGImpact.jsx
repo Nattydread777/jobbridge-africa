@@ -19,27 +19,27 @@ const SDGImpact = () => {
 
       <div className="mx-auto max-w-screen-2xl py-8">
         <div className="grid gap-8 rounded-3xl bg-white p-6 shadow-md md:grid-cols-2 md:p-10">
-          <div className="grid gap-8 md:col-span-2 md:grid-cols-[1.3fr_0.7fr] md:rounded-3xl md:bg-charcoal md:p-10">
+          <div className="grid gap-8 rounded-3xl bg-slate-50 p-6 md:col-span-2 md:grid-cols-[1.3fr_0.7fr] md:p-10">
             <div>
-              <h1 className="mb-6 text-4xl font-bold text-white">
+              <h1 className="mb-6 text-4xl font-bold text-slate-900">
                 SDG 8: Decent Work & Economic Growth
               </h1>
 
               <div className="prose max-w-none">
-                <p className="mb-6 text-lg text-slate-200">
-                    JobBridge Africa supports the aims of United Nations Sustainable Development Goal 8 by helping users discover work opportunities and career resources. We are an independent platform and are not affiliated with or endorsed by the United Nations.
+                <p className="mb-6 text-lg text-slate-700">
+                  JobBridge Africa supports the aims of United Nations Sustainable Development Goal 8 by helping users discover work opportunities and career resources. We are an independent platform and are not affiliated with or endorsed by the United Nations.
                 </p>
               </div>
             </div>
 
-            <aside className="flex flex-col justify-center rounded-2xl border border-white/10 bg-white/5 p-6">
+            <aside className="flex flex-col justify-center rounded-2xl border border-slate-200 bg-white p-6">
               <span className="text-5xl" aria-hidden="true">
                 🌍
               </span>
-              <h2 className="mt-4 text-2xl font-bold text-amber-300">
+              <h2 className="mt-4 text-2xl font-bold text-amber-800">
                 A continent-wide mission
               </h2>
-              <p className="mt-3 leading-relaxed text-stone-200">
+              <p className="mt-3 leading-relaxed text-slate-700">
                 Reducing youth unemployment and skills mismatch by connecting African talent to
                 decent local work and accessible global opportunities.
               </p>
