@@ -13,6 +13,14 @@ import {
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
+import {
+  filterSuppressedJobListings,
+  markExistingJobObsolete,
+} from './jobCleanupService.js';
+import {
+  getJobPostingExpiryDate,
+  isIngestibleJobPosting,
+} from '../utils/jobLifecycle.js';
 
 const USER_AGENT = 'JobBridgeAfrica-JobPostingCrawler/1.0 (+https://jobbridgeafrica.com)';
 const REQUEST_TIMEOUT_MS = 15000;
@@ -372,6 +380,11 @@ export const extractSchemaJobPostings = (html, pageUrl) => {
       workplaceType,
       validThrough: parseDate(job.validThrough),
       datePosted: parseDate(job.datePosted),
+      status: asText(job.status),
+      isActive: job.isActive ?? job.active,
+      isClosed: job.isClosed ?? job.closed,
+      isExpired: job.isExpired ?? job.expired,
+      isObsolete: job.isObsolete ?? job.obsolete,
       applicationUrl: getApplicationUrl(job, page),
       identifier: asText(job.identifier),
       employerName: asText(job.hiringOrganization?.name),
@@ -515,6 +528,10 @@ const discoverDomainPages = async (rootUrl, rootHtml, rootHtmlUrl = rootUrl) => 
 const domainProvider = (hostname) => `career-crawler:${hostname.toLowerCase()}`;
 
 export const normalizeSchemaJobPosting = (posting, rootUrlValue, crawledAt = new Date(), companyNameOverride = '') => {
+  if (!isIngestibleJobPosting({
+    ...posting,
+    expiryDate: posting.validThrough,
+  }, crawledAt)) return null;
   const rootUrl = rootUrlValue instanceof URL ? rootUrlValue : validateRootUrl(rootUrlValue);
   const location = posting.location || 'Not specified';
   const provider = domainProvider(rootUrl.hostname);
@@ -543,7 +560,7 @@ export const normalizeSchemaJobPosting = (posting, rootUrlValue, crawledAt = new
     salary: posting.salary.slice(0, 500),
     salaryRange: posting.salary || 'Competitive',
     salaryCurrency: posting.salaryCurrency || extractSalaryCurrency(undefined, posting.salary),
-    expiryDate: posting.validThrough || null,
+    expiryDate: getJobPostingExpiryDate({ expiryDate: posting.validThrough }),
     ...(posting.datePosted ? { pubDate: posting.datePosted } : {}),
     applicationLink: posting.applicationUrl,
     source: 'aggregated',
@@ -581,6 +598,7 @@ const safePublicAtsUrl = (value, board) => {
 
 export const normalizePublicAtsJob = (posting, board, crawledAt = new Date()) => {
   if (!posting || !board) return null;
+  if (!isIngestibleJobPosting(posting, crawledAt)) return null;
   const location = getPublicAtsLocation(posting, board.type);
   if (!location || !isNigerianLocation(location)) return null;
 
@@ -634,7 +652,7 @@ export const normalizePublicAtsJob = (posting, board, crawledAt = new Date()) =>
     salary,
     salaryRange: salary || 'Competitive',
     salaryCurrency: extractSalaryCurrency(undefined, salary),
-    expiryDate: parseDate(posting.validThrough || posting.expires_at),
+    expiryDate: getJobPostingExpiryDate(posting),
     ...(datePosted ? { pubDate: datePosted } : {}),
     applicationLink: applicationUrl,
     isApproved: true,
@@ -684,10 +702,28 @@ const fetchPublicAtsJobs = async (board) => {
         continue;
       }
     }
+    if (!isIngestibleJobPosting(completePosting)) {
+      const sourceUrl = safePublicAtsUrl(
+        completePosting.absolute_url
+          || completePosting.hostedUrl
+          || completePosting.applyUrl
+          || (board.type === 'workable' && completePosting.shortcode
+            ? `https://apply.workable.com/${board.slug}/j/${encodeURIComponent(completePosting.shortcode)}/`
+            : ''),
+        board,
+      );
+      const expiryDate = getJobPostingExpiryDate(completePosting);
+      await markExistingJobObsolete({
+        sourceUrl,
+        sourceProvider: `${board.type}:${board.slug}`,
+        status: expiryDate && expiryDate <= new Date() ? 'expired' : 'obsolete',
+      });
+      continue;
+    }
     const normalized = normalizePublicAtsJob(completePosting, board);
     if (normalized) normalizedJobs.push(normalized);
   }
-  return normalizedJobs;
+  return filterSuppressedJobListings(normalizedJobs);
 };
 
 export const ingestNigerianAtsBoards = async () => {
@@ -729,9 +765,7 @@ export const ingestNigerianAtsBoards = async () => {
   return { fetched: normalizedJobs.length, upserted, unique: uniqueJobs.length };
 };
 
-const upsertPosting = async (posting, rootUrl, crawledAt, companyNameOverride) => {
-  const normalized = normalizeSchemaJobPosting(posting, rootUrl, crawledAt, companyNameOverride);
-  if (!normalized) return false;
+const upsertPosting = async (normalized, crawledAt) => {
   const { sourceKey, ...fields } = normalized;
   const result = await Job.updateOne(
     { sourceKey, source: 'aggregated', sourceProvider: fields.sourceProvider },
@@ -843,13 +877,22 @@ export const crawlCareerDomain = async (target) => {
   const seenKeys = new Set();
   let upserted = 0;
   const newJobIds = [];
+  const normalizedPostings = [];
   for (const posting of postings) {
     const normalized = normalizeSchemaJobPosting(posting, rootUrl, crawledAt, companyName);
     if (!normalized) continue;
     if (seenKeys.has(normalized.sourceKey)) continue;
     seenKeys.add(normalized.sourceKey);
+    normalizedPostings.push({ posting, normalized });
+  }
+  const unsuppressedPostings = await filterSuppressedJobListings(
+    normalizedPostings.map(({ normalized }) => normalized),
+  );
+  const unsuppressedKeys = new Set(unsuppressedPostings.map(({ sourceKey }) => sourceKey));
+  for (const { posting, normalized } of normalizedPostings) {
+    if (!unsuppressedKeys.has(normalized.sourceKey)) continue;
     try {
-      const result = await upsertPosting(posting, rootUrl, crawledAt, companyName);
+      const result = await upsertPosting(normalized, crawledAt);
       if (result.changed) upserted += 1;
       if (result.newJobId) newJobIds.push(result.newJobId);
     } catch (error) {

@@ -10,6 +10,14 @@ import {
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
+import {
+  filterSuppressedJobListings,
+  markExistingJobObsolete,
+} from './jobCleanupService.js';
+import {
+  getJobPostingExpiryDate,
+  isIngestibleJobPosting,
+} from '../utils/jobLifecycle.js';
 
 const HUBSTAFF_ORIGIN = 'https://hubstafftalent.net';
 const MAX_PAGES = 50;
@@ -111,6 +119,11 @@ export const parseHubstaffTalentListings = (html, baseUrl = HUBSTAFF_ORIGIN) => 
     const title = textOf(titleLink);
     const companyName = firstText(card, ['.job-company a.job-agency', '.job-company .job-agency']);
     const description = firstText(card, ['.profil-bio', '.job-description', '.description']);
+    const status = card.attr('data-status')
+      || firstText(card, ['.job-status', '.status', '.job-state']);
+    const expiryDate = card.attr('data-expiry-date')
+      || firstText(card, ['time.expiry-date', '.expiry-date', '.application-deadline']);
+    const isActive = !/^(?:false|0|no)$/i.test(card.attr('data-active') || '');
     const locationRestriction = firstText(card, [
       '.job-location-restriction',
       '.location-restriction',
@@ -146,6 +159,9 @@ export const parseHubstaffTalentListings = (html, baseUrl = HUBSTAFF_ORIGIN) => 
       jobType: label,
       tags,
       postedDate: postedDateTime,
+      status,
+      expiryDate,
+      isActive,
     });
   });
 
@@ -154,6 +170,7 @@ export const parseHubstaffTalentListings = (html, baseUrl = HUBSTAFF_ORIGIN) => 
 
 export const normalizeHubstaffTalentListing = (listing, now = new Date()) => {
   if (!listing || typeof listing !== 'object') return null;
+  if (!isIngestibleJobPosting(listing, now)) return null;
 
   const title = String(listing.title || '').trim();
   const companyName = String(listing.companyName || '').trim();
@@ -195,7 +212,7 @@ export const normalizeHubstaffTalentListing = (listing, now = new Date()) => {
     categories: [],
     tags: Array.isArray(listing.tags) ? [...new Set(listing.tags.map(String).map(tag => tag.trim()).filter(Boolean))] : [],
     pubDate,
-    expiryDate: null,
+    expiryDate: getJobPostingExpiryDate(listing),
     isApproved: true,
     isActive: true,
   };
@@ -288,8 +305,29 @@ export const ingestHubstaffTalentJobs = async () => {
       fetched += newListings.length;
 
       for (const listing of newListings) {
-        const normalized = normalizeHubstaffTalentListing(listing);
-        if (!normalized) {
+        if (isIngestibleJobPosting({
+          ...listing,
+          description: `${listing.description} ${listing.title}`,
+        })) continue;
+        const expiryDate = getJobPostingExpiryDate(listing);
+        await markExistingJobObsolete({
+          sourceUrl: listing.sourceUrl,
+          sourceProvider: 'hubstafftalent',
+          status: expiryDate && expiryDate <= new Date() ? 'expired' : 'obsolete',
+        });
+      }
+
+      const normalizedResults = newListings.map((listing) => ({
+        normalized: normalizeHubstaffTalentListing(listing),
+      }));
+      skipped += normalizedResults.filter(({ normalized }) => !normalized).length;
+      const normalizedListings = normalizedResults.filter(({ normalized }) => normalized);
+      const unsuppressedListings = await filterSuppressedJobListings(
+        normalizedListings.map(({ normalized }) => normalized),
+      );
+      const unsuppressedKeys = new Set(unsuppressedListings.map(({ sourceKey }) => sourceKey));
+      for (const { normalized } of normalizedListings) {
+        if (!unsuppressedKeys.has(normalized.sourceKey)) {
           skipped += 1;
           continue;
         }

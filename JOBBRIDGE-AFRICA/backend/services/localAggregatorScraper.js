@@ -11,6 +11,14 @@ import {
   NIGERIA_LOCATION_PATTERN,
 } from '../utils/jobSignals.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
+import {
+  filterSuppressedJobListings,
+  markExistingJobObsolete,
+} from './jobCleanupService.js';
+import {
+  getJobPostingExpiryDate,
+  isIngestibleJobPosting,
+} from '../utils/jobLifecycle.js';
 
 export const MYJOBMAG_TARGETS = [
   {
@@ -181,6 +189,11 @@ export const parseMyJobMagListings = (
       '.job-desc',
       '.job-info p',
     ]);
+    const status = card.attr('data-status')
+      || firstText(card, ['.job-status', '.status', '.job-state']);
+    const isActive = !/^(?:false|0|no|inactive)$/i.test(card.attr('data-active') || '');
+    const expiryDate = card.attr('data-expiry-date')
+      || firstText(card, ['time.expiry-date', '.expiry-date', '.application-deadline']);
     if (!title || !companyName || !description) return;
     seenUrls.add(url);
     listings.push({
@@ -189,6 +202,9 @@ export const parseMyJobMagListings = (
       location: location || 'Nigeria',
       description,
       detailUrl: url,
+      status,
+      expiryDate,
+      isActive,
     });
   });
 
@@ -226,6 +242,9 @@ export const parseNigerianJobFeed = (xml, source) => {
     const url = safeFeedUrl(fields.link || fields.guid, source.url);
     const companyName = fields.company || inferFeedCompany(title, description);
     const pubDate = fields.pubdate || fields.date || '';
+    const status = fields.status || fields.state || '';
+    const expiryDate = fields.expirydate || fields.deadline || fields.expires || '';
+    const isActive = !/^(?:false|0|no)$/i.test(fields.isactive || '');
     if (!url || !title || !companyName || !isJobAnnouncement(title, description)) return;
     if (!isFreshFeedItem(pubDate)) return;
     listings.push({
@@ -235,6 +254,9 @@ export const parseNigerianJobFeed = (xml, source) => {
       description,
       detailUrl: url,
       pubDate,
+      status,
+      expiryDate,
+      isActive,
       source,
     });
   });
@@ -252,6 +274,7 @@ export const normalizeNigerianFeedListing = (listing, now = new Date()) => {
   if (!title || !companyName || !description || !sourceUrl
     || !isNigerianLocation(location)
     || !isJobAnnouncement(title, description)
+    || !isIngestibleJobPosting({ ...listing, title, description })
     || !isFreshFeedItem(listing.pubDate, now)) return null;
 
   const sourceKey = createHash('sha256')
@@ -288,7 +311,7 @@ export const normalizeNigerianFeedListing = (listing, now = new Date()) => {
     pubDate: listing.pubDate && !Number.isNaN(new Date(listing.pubDate).getTime())
       ? new Date(listing.pubDate)
       : now,
-    expiryDate: null,
+    expiryDate: getJobPostingExpiryDate(listing),
     isApproved: true,
     isActive: true,
   };
@@ -323,7 +346,8 @@ export const normalizeMyJobMagListing = (listing) => {
   const location = String(listing.location || 'Nigeria').trim();
   const listingUrl = detailUrl(listing.detailUrl || listing.sourceUrl || '', MYJOBMAG_TARGETS[0].url);
   if (!title || !companyName || !description || !listingUrl
-    || !isNigerianLocation(location)) return null;
+    || !isNigerianLocation(location)
+    || !isIngestibleJobPosting({ ...listing, title, description })) return null;
 
   const sourceKey = createHash('sha256').update(listingUrl.toLowerCase()).digest('hex');
   const normalized = {
@@ -346,7 +370,7 @@ export const normalizeMyJobMagListing = (listing) => {
     applicationLink: listingUrl,
     jobType: 'Full-Time',
     pubDate: new Date(),
-    expiryDate: null,
+    expiryDate: getJobPostingExpiryDate(listing),
     isApproved: true,
     isActive: true,
   };
@@ -360,7 +384,8 @@ export const upsertLocalJobListings = async (
 ) => {
   let upserted = 0;
   const newJobIds = [];
-  for (const normalized of listings) {
+  const unsuppressedListings = await filterSuppressedJobListings(listings);
+  for (const normalized of unsuppressedListings) {
     const { sourceKey, ...fields } = normalized;
     try {
       const existing = await Job.findOne({ sourceUrl: fields.sourceUrl }).select('_id sourceKey');
@@ -398,7 +423,11 @@ export const upsertLocalJobListings = async (
 
   const uniqueNewJobIds = [...new Map(newJobIds.map((id) => [id.toString(), id])).values()];
   if (uniqueNewJobIds.length) await alertNewJobs(uniqueNewJobIds);
-  return { upserted, newJobIds: uniqueNewJobIds };
+  return {
+    upserted,
+    newJobIds: uniqueNewJobIds,
+    suppressed: listings.length - unsuppressedListings.length,
+  };
 };
 
 export const ingestMyJobMagListings = async () => {
@@ -462,6 +491,23 @@ export const ingestMyJobMagListings = async () => {
     } catch (error) {
       console.error(`${source.sourceName} feed fetch failed:`, error.message);
     }
+  }
+
+  const rawListings = [
+    ...myJobMagListings.map((listing) => ({ ...listing, sourceProvider: 'myjobmag' })),
+    ...feedListings.map((listing) => ({
+      ...listing,
+      sourceProvider: listing.source.provider,
+    })),
+  ];
+  for (const listing of rawListings) {
+    if (isIngestibleJobPosting(listing)) continue;
+    const expiryDate = getJobPostingExpiryDate(listing);
+    await markExistingJobObsolete({
+      sourceUrl: listing.detailUrl,
+      sourceProvider: listing.sourceProvider,
+      status: expiryDate && expiryDate <= new Date() ? 'expired' : 'obsolete',
+    });
   }
 
   const normalizedListings = deduplicateLocalListings([

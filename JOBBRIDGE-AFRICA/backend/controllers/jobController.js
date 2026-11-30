@@ -607,7 +607,12 @@ export const getJobById = asyncHandler(async (req, res) => {
     res.status(400);
     throw new Error('Invalid job ID');
   }
-  const job = await Job.findById(id).populate('postedBy', 'name email');
+  const job = await Job.findOne({
+    $and: [
+      { _id: id },
+      buildActiveJobFilter(),
+    ],
+  }).populate('postedBy', 'name email');
   if (job) {
     const jobData = job.toObject({ virtuals: true });
     if (!isEligibleJobForUser(jobData, req.user?.languages)) {
@@ -726,6 +731,10 @@ export const createJob = asyncHandler(async (req, res) => {
     throw new Error('Please fill in all required fields');
   }
   const parsedExpiryDate = parseOptionalExpiryDate(expiryDate, res);
+  if (parsedExpiryDate && parsedExpiryDate.getTime() <= Date.now()) {
+    res.status(400);
+    throw new Error('Application deadline must be in the future.');
+  }
   const normalizedWorkplaceType = String(workplaceType || (jobType === 'Remote' ? 'remote' : 'on-site'))
     .trim()
     .toLowerCase();

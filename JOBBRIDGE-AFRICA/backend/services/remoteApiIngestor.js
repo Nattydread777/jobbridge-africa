@@ -11,6 +11,14 @@ import {
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
+import {
+  filterSuppressedJobListings,
+  markExistingJobObsolete,
+} from './jobCleanupService.js';
+import {
+  getJobPostingExpiryDate,
+  isIngestibleJobPosting,
+} from '../utils/jobLifecycle.js';
 
 const HIMALAYAS_API = 'https://himalayas.app/jobs/api/search';
 const REMOTIVE_API = 'https://remotive.com/api/remote-jobs';
@@ -91,6 +99,7 @@ const sourceIdentity = (sourceName, job, companyName, companySlug, title, locati
 
 export const normalizeRemoteJob = (sourceName, rawJob) => {
   if (!rawJob || typeof rawJob !== 'object' || Array.isArray(rawJob)) return null;
+  if (!isIngestibleJobPosting(rawJob)) return null;
 
   const companyName = asText(rawJob.companyName || rawJob.company_name || rawJob.company?.name);
   const title = asText(rawJob.title || rawJob.position);
@@ -112,8 +121,7 @@ export const normalizeRemoteJob = (sourceName, rawJob) => {
   if (!companyName || !title || !description || !sourceUrl || !applicationLink) return null;
 
   const pubDate = asDate(rawJob.pubDate || rawJob.publication_date || rawJob.date || rawJob.createdAt) || new Date();
-  const expiryDate = asDate(rawJob.expiryDate || rawJob.expiry_date);
-  if (expiryDate && expiryDate <= new Date()) return null;
+  const expiryDate = getJobPostingExpiryDate(rawJob);
 
   const companySlug = asText(rawJob.companySlug || rawJob.company_slug || rawJob.company?.slug)
     || companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -174,16 +182,26 @@ const getRemotiveJobs = (payload) => {
 
 const upsertJobs = async (sourceName, rawJobs) => {
   let accepted = 0;
-  let rejected = 0;
   let upserted = 0;
   const newJobIds = [];
-
   for (const rawJob of rawJobs) {
-    const normalized = normalizeRemoteJob(sourceName, rawJob);
-    if (!normalized) {
-      rejected += 1;
-      continue;
-    }
+    if (isIngestibleJobPosting(rawJob)) continue;
+    const sourceUrl = safeHttpUrl(
+      rawJob?.sourceUrl || rawJob?.source_url || rawJob?.jobUrl || rawJob?.url
+        || rawJob?.applicationLink || rawJob?.applicationUrl || rawJob?.apply_url,
+    );
+    const expiryDate = getJobPostingExpiryDate(rawJob);
+    await markExistingJobObsolete({
+      sourceUrl,
+      sourceProvider: sourceName.toLowerCase(),
+      status: expiryDate && expiryDate <= new Date() ? 'expired' : 'obsolete',
+    });
+  }
+  const candidates = rawJobs.map((rawJob) => normalizeRemoteJob(sourceName, rawJob)).filter(Boolean);
+  const normalizedJobs = await filterSuppressedJobListings(candidates);
+  let rejected = rawJobs.length - normalizedJobs.length;
+
+  for (const normalized of normalizedJobs) {
     const { sourceKey, ...fields } = normalized;
     const result = await Job.updateOne(
       { sourceKey, source: 'aggregated', sourceProvider: sourceName.toLowerCase() },

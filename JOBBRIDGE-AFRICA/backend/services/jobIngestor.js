@@ -9,6 +9,14 @@ import {
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
+import {
+  filterSuppressedJobListings,
+  markExistingJobObsolete,
+} from './jobCleanupService.js';
+import {
+  getJobPostingExpiryDate,
+  isIngestibleJobPosting,
+} from '../utils/jobLifecycle.js';
 
 const HIMALAYAS_API = 'https://himalayas.app/jobs/api';
 const PAGE_SIZE = 20;
@@ -69,6 +77,9 @@ const asDate = (value) => {
 };
 
 export const normalizeJob = (job) => {
+  if (!job || typeof job !== 'object' || Array.isArray(job)
+    || !isIngestibleJobPosting(job)) return null;
+
   const companyName = asText(job.companyName || job.company?.name);
   const companySlug = asText(job.companySlug || job.company?.slug)
     || companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -113,7 +124,7 @@ export const normalizeJob = (job) => {
   const applicationInstructions = cleanHtmlDescription(asText(
     job.applicationInstructions || job.howToApply || job.applicationInstructionsText,
   ));
-  const expiryDate = asDate(job.expiryDate);
+  const expiryDate = getJobPostingExpiryDate(job);
 
   const normalized = {
     sourceKey,
@@ -135,6 +146,7 @@ export const normalizeJob = (job) => {
     qualifications,
     applicationInstructions,
     pubDate: safePubDate,
+    sourceUrl: applicationLink,
     applicationLink,
     locationRestriction,
     location: locationRestriction || 'Remote',
@@ -269,6 +281,28 @@ export const ingestHimalayasJobs = async () => {
     pages += 1;
     fetched += jobs.length;
     let pageIsOldAndExpired = jobs.length > 0;
+    for (const rawJob of jobs) {
+      if (isIngestibleJobPosting(rawJob)) continue;
+      const expiryDate = getJobPostingExpiryDate(rawJob);
+      const applicationUrl = asText(rawJob?.applicationLink || rawJob?.applicationUrl || rawJob?.url);
+      const externalId = asText(rawJob?.slug || rawJob?.id);
+      const sourceKey = externalId || applicationUrl
+        ? createHash('sha256').update(externalId || applicationUrl.toLowerCase()).digest('hex')
+        : '';
+      await markExistingJobObsolete({
+        sourceKey,
+        sourceUrl: applicationUrl,
+        sourceProvider: 'himalayas',
+        status: expiryDate && expiryDate <= new Date() ? 'expired' : 'obsolete',
+      });
+    }
+    const normalizedByJob = new Map(
+      jobs.filter((rawJob) => rawJob && typeof rawJob === 'object')
+        .map((rawJob) => [rawJob, normalizeJob(rawJob)]),
+    );
+    const normalizedPage = [...normalizedByJob.values()].filter(Boolean);
+    const unsuppressedPage = await filterSuppressedJobListings(normalizedPage);
+    const unsuppressedKeys = new Set(unsuppressedPage.map(({ sourceKey }) => sourceKey));
 
     for (const rawJob of jobs) {
       if (!rawJob || typeof rawJob !== 'object') {
@@ -276,17 +310,25 @@ export const ingestHimalayasJobs = async () => {
         pageIsOldAndExpired = false;
         continue;
       }
-      const normalized = normalizeJob(rawJob);
+      const normalized = normalizedByJob.get(rawJob);
       if (!normalized) {
         skipped += 1;
-        pageIsOldAndExpired = false;
+        const rawPubDate = asDate(rawJob.pubDate || rawJob.publication_date || rawJob.date || rawJob.createdAt);
+        const oldObsoletePosting = !isIngestibleJobPosting(rawJob)
+          && rawPubDate
+          && rawPubDate.getTime() < Date.now() - ACTIVE_JOB_LOOKBACK_MS;
+        if (!oldObsoletePosting) pageIsOldAndExpired = false;
+        continue;
+      }
+      if (!unsuppressedKeys.has(normalized.sourceKey)) {
+        skipped += 1;
         continue;
       }
       if (normalized.pubDate.getTime() >= Date.now() - ACTIVE_JOB_LOOKBACK_MS
-        || (normalized.expiryDate && normalized.expiryDate >= new Date())) {
+        || (normalized.expiryDate && normalized.expiryDate > new Date())) {
         pageIsOldAndExpired = false;
       }
-      if (normalized.expiryDate && normalized.expiryDate < new Date()) {
+      if (normalized.expiryDate && normalized.expiryDate <= new Date()) {
         skipped += 1;
         continue;
       }

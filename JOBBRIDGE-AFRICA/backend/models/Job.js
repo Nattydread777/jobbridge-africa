@@ -37,6 +37,7 @@ const jobSchema = new mongoose.Schema({
   benefits: { type: String },
   applicationInstructions: { type: String, default: '' },
   expiryDate: { type: Date, default: null }, // Optional job application deadline
+  status: { type: String, trim: true, lowercase: true, default: 'active' },
   applicationEmail: { type: String },
   postedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   isApproved: { type: Boolean, default: true },
@@ -75,7 +76,7 @@ const jobSchema = new mongoose.Schema({
 
 // Virtual property to check if job is expired
 jobSchema.virtual('isExpired').get(function() {
-  return this.expiryDate && new Date() > this.expiryDate;
+  return Boolean(this.expiryDate && this.expiryDate.getTime() <= Date.now());
 });
 
 // Ensure virtuals are included when converting to JSON

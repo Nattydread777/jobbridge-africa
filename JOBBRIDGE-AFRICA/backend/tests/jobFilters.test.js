@@ -9,9 +9,10 @@ test('active job filters exclude closed records and stale external-feed listings
   const freshness = clauses.find((clause) => clause.$or?.[0]?.source?.$in?.includes('employer'));
   const cutoff = new Date(now.getTime() - MAX_FEED_JOB_AGE_DAYS * 24 * 60 * 60 * 1000);
 
-  assert.equal(clauses[0].$or[0].expiryDate.$gte, now);
+  assert.equal(clauses[0].$or[0].expiryDate.$gt, now);
   assert.ok(clauses.some((clause) => clause.isActive?.$ne === false));
   assert.ok(clauses.some((clause) => clause.status?.$nin.includes('closed')));
+  assert.ok(clauses.some((clause) => clause.status?.$nin.includes('obsolete')));
   assert.ok(freshness);
   assert.equal(freshness.$or[0].source.$in.includes('employer'), true);
 

@@ -4,6 +4,7 @@ import { load } from 'cheerio';
 import Job from '../models/Job.js';
 import { deriveJobSignals } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
+import { isIngestibleJobPosting } from '../utils/jobLifecycle.js';
 
 const MAX_JOBS_PER_REQUEST = 50;
 const MAX_TITLE_LENGTH = 300;
@@ -158,6 +159,14 @@ export const normalizeWebhookJobPayload = (rawJob, employer, index = 0) => {
   );
   if (expiryDate && expiryDate <= new Date()) {
     throw new Error(`Job at index ${index} has an expired application deadline.`);
+  }
+  if (!isIngestibleJobPosting({
+    ...rawJob,
+    ...jobPostingInfo,
+    expiryDate,
+    status: rawJob.status || jobPostingInfo.status,
+  })) {
+    throw new Error(`Job at index ${index} is marked closed or obsolete.`);
   }
 
   const externalId = valueAsText(

@@ -68,7 +68,7 @@ test('public jobs listing deduplicates before pagination and counts deduplicated
         assert.equal(responseBody.total, 2);
         assert.deepEqual(responseBody.employers.map(({ name }) => name), ['Acme Inc', 'Coalition']);
         assert.equal(responseBody.employers[0].listingCount, 5);
-        assert.equal(pipeline[0].$match.$and[0].$and[0].$or[0].expiryDate.$gte instanceof Date, true);
+        assert.equal(pipeline[0].$match.$and[0].$and[0].$or[0].expiryDate.$gt instanceof Date, true);
         assert.equal(pipeline[0].$match.$and[1].sourceProvider.$ne, 'jobbridge-fallback');
         const listingDeduplicationIndex = pipeline.findIndex((stage) => stage.$group?._id === '$_deduplicationKey');
         const employerAggregationIndex = pipeline.findIndex((stage) => stage.$group?._id === '$_employerKey');

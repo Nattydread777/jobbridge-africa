@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { normalizeWebhookJobPayload } from '../controllers/employerWebhookController.js';
 import Job from '../models/Job.js';
+import JobIngestionSuppression from '../models/JobIngestionSuppression.js';
 import {
   extractSchemaJobPostings,
   getCareerPageFallbackUrls,
@@ -410,6 +411,83 @@ test('normalizes remote API jobs with provider attribution and validates the Job
   assert.equal(Job.schema.path('isRemote').defaultValue.call(null), false);
 });
 
+test('job ingestion normalizers reject passed deadlines and explicit closed or obsolete states', () => {
+  const expiryDate = new Date(Date.now() - 1000);
+  const remoteJob = {
+    companyName: 'Example Company',
+    title: 'Engineer',
+    description: 'Build reliable systems.',
+    locationRestriction: 'Worldwide remote',
+    url: 'https://example.com/jobs/engineer',
+    applicationLink: 'https://example.com/jobs/engineer',
+  };
+  assert.equal(normalizeRemoteJob('Himalayas', { ...remoteJob, expiryDate }), null);
+  assert.equal(normalizeRemoteJob('Himalayas', { ...remoteJob, status: 'closed' }), null);
+  assert.equal(normalizeJob({ ...remoteJob, expiryDate }), null);
+  assert.equal(normalizeJob({ ...remoteJob, status: 'obsolete' }), null);
+
+  const schemaPosting = {
+    title: 'Engineer',
+    description: 'Build reliable systems.',
+    employmentType: 'Full-Time',
+    salary: '',
+    salaryCurrency: '',
+    location: 'Lagos, Nigeria',
+    workplaceType: 'on-site',
+    validThrough: expiryDate,
+    datePosted: null,
+    applicationUrl: 'https://careers.example.com/jobs/engineer',
+    identifier: 'engineer-1',
+    employerName: 'Example Company',
+    department: '',
+  };
+  assert.equal(normalizeSchemaJobPosting(schemaPosting, 'https://careers.example.com'), null);
+  assert.equal(normalizeSchemaJobPosting(
+    { ...schemaPosting, validThrough: null, status: 'closed' },
+    'https://careers.example.com',
+  ), null);
+
+  const localJob = {
+    title: 'Accountant',
+    companyName: 'Example Ltd',
+    location: 'Lagos, Nigeria',
+    description: 'Manage financial reporting.',
+    detailUrl: 'https://www.myjobmag.com/job/accountant',
+  };
+  assert.equal(normalizeMyJobMagListing({ ...localJob, expiryDate }), null);
+  assert.equal(normalizeMyJobMagListing({ ...localJob, status: 'filled' }), null);
+
+  const hubstaffJob = {
+    title: 'Remote Engineer',
+    companyName: 'Example Ltd',
+    description: 'Build reliable systems.',
+    sourceUrl: 'https://hubstafftalent.net/jobs/remote-engineer',
+    applicationUrl: 'https://hubstafftalent.net/jobs/remote-engineer/apply',
+    expiryDate,
+  };
+  assert.equal(normalizeHubstaffTalentListing(hubstaffJob), null);
+  assert.equal(normalizeHubstaffTalentListing({ ...hubstaffJob, expiryDate: null, status: 'closed' }), null);
+
+  const greenhouse = NIGERIAN_ATS_BOARDS.find(({ type }) => type === 'greenhouse');
+  assert.equal(normalizePublicAtsJob({
+    id: 'expired-1',
+    title: 'Engineer',
+    content: 'Build reliable systems.',
+    location: { name: 'Lagos, Nigeria' },
+    absolute_url: 'https://boards.greenhouse.io/moniepoint/jobs/expired-1',
+    expiryDate,
+  }, greenhouse), null);
+
+  assert.throws(() => normalizeWebhookJobPayload({
+    id: 'closed-1',
+    title: 'Engineer',
+    description: 'Build reliable systems.',
+    location: 'Lagos, Nigeria',
+    status: 'closed',
+    absolute_url: 'https://careers.example.com/jobs/closed-1',
+  }, employer), /marked closed or obsolete/);
+});
+
 test('cleans raw HTML, style markup, and encoded entities from job text', () => {
   assert.equal(
     cleanHtmlSnippet('<p style="color:red">Senior &amp; <strong>skilled</strong></p><style>.x{color:red}</style>'),
@@ -477,6 +555,9 @@ test('parses MyJobMag agency listings and normalizes attribution for the Job mod
     location: 'Lagos, Nigeria',
     description: 'Manage financial reporting and monthly accounts.',
     detailUrl: 'https://www.myjobmag.com/job/senior-accountant-123',
+    status: '',
+    expiryDate: '',
+    isActive: true,
   });
   assert.ok(MYJOBMAG_TARGETS.some(({ url }) => url === 'https://www.myjobmag.com/jobs-location/lagos'));
   assert.ok(MYJOBMAG_TARGETS.some(({ url }) => url === 'https://www.myjobmag.com/jobs-location/abuja'));
@@ -636,9 +717,13 @@ test('normalizes public Greenhouse and Workable postings only for Nigerian locat
 test('upserts newly discovered local jobs and dispatches each new job alert once', async () => {
   const originalFindOne = Job.findOne;
   const originalUpdateOne = Job.updateOne;
+  const originalSuppressionFind = JobIngestionSuppression.find;
   const alertedIds = [];
   let nextId = 0;
   Job.findOne = () => ({ select: async () => null });
+  JobIngestionSuppression.find = () => ({
+    select: () => ({ lean: async () => [] }),
+  });
   Job.updateOne = async () => {
     nextId += 1;
     return { upsertedCount: 1, upsertedId: `new-job-${nextId}` };
@@ -660,6 +745,7 @@ test('upserts newly discovered local jobs and dispatches each new job alert once
   } finally {
     Job.findOne = originalFindOne;
     Job.updateOne = originalUpdateOne;
+    JobIngestionSuppression.find = originalSuppressionFind;
   }
 });
 
@@ -718,6 +804,9 @@ test('parses Hubstaff Talent remote jobs and normalizes them for the Job model',
     jobType: 'hourly',
     tags: ['Figma', 'Product Design'],
     postedDate: 'November 15, 2026 at 11:24 am',
+    status: '',
+    expiryDate: '',
+    isActive: true,
   });
   assert.equal(listings[1].salary, '$1,200');
   assert.equal(listings[1].jobType, 'fixed price');

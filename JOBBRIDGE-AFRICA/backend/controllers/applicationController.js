@@ -8,6 +8,7 @@ import User from '../models/userModel.js';
 import cloudinary from '../config/cloudinary.js';
 import { sendEmployerApplicationNotification } from '../services/emailService.js';
 import { sendSimilarJobsAfterApplication } from '../services/similarJobsService.js';
+import { OBSOLETE_JOB_STATUSES } from '../utils/jobLifecycle.js';
 
 // @desc    Submit job application
 // @route   POST /api/applications
@@ -33,7 +34,9 @@ export const submitApplication = asyncHandler(async (req, res) => {
   }
 
   // Check if job is expired
-  if (job.expiryDate && new Date() > new Date(job.expiryDate)) {
+  if ((job.expiryDate && new Date(job.expiryDate).getTime() <= Date.now())
+    || job.isActive === false
+    || OBSOLETE_JOB_STATUSES.includes(String(job.status || '').toLowerCase())) {
     res.status(400);
     throw new Error('This job posting has expired');
   }

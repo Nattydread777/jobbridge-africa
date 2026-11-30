@@ -29,6 +29,7 @@ import { scheduleRemoteApiIngestion } from './services/remoteApiIngestor.js';
 import { scheduleMyJobMagScrapes } from './services/localAggregatorScraper.js';
 import { scheduleHubstaffTalentIngestion } from './services/hubstaffTalentScraper.js';
 import { scheduleJobDigests } from './services/jobDigestService.js';
+import { scheduleJobCleanup } from './services/jobCleanupService.js';
 
 // -------------------
 // Environment Validation
@@ -189,6 +190,7 @@ app.use(errorHandler);
 
 const startServer = async () => {
   await connectDB();
+  await scheduleJobCleanup();
   scheduleCareerScrapes();
   scheduleRemoteApiIngestion();
   scheduleMyJobMagScrapes();
