@@ -187,7 +187,7 @@ const MyJobs = () => {
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 sm:px-8">
       <header className="mb-6">
-        <Link to="/profile-view" className="mb-4 inline-flex items-center gap-2 text-primary hover:underline">
+        <Link to="/dashboard" className="mb-4 inline-flex items-center gap-2 text-primary hover:underline">
           ← Back to Dashboard
         </Link>
         <h1 className="text-3xl font-bold">My Jobs</h1>

@@ -16,7 +16,7 @@ const Login = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (isAuthenticated) navigate("/profile-view", { replace: true });
+    if (isAuthenticated) navigate("/dashboard", { replace: true });
   }, [isAuthenticated, navigate]);
 
   const handleLogin = async (event) => {
@@ -27,7 +27,7 @@ const Login = () => {
       await login(email.trim(), password);
       setEmail("");
       setPassword("");
-      navigate("/profile-view", { replace: true });
+      navigate("/dashboard", { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || "We couldn't sign you in. Check your connection and try again.");
     } finally {
@@ -104,7 +104,7 @@ const Login = () => {
               </button>
               <div className="border-t border-slate-200 pt-5">
                 <p className="mb-3 text-center text-sm font-semibold text-slate-600">Or sign in with Google</p>
-                <GoogleSignInButton onComplete={() => navigate("/profile-view", { replace: true })} />
+                <GoogleSignInButton onComplete={() => navigate("/dashboard", { replace: true })} />
               </div>
             </div>
             <button

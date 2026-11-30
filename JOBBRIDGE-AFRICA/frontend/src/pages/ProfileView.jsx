@@ -28,7 +28,7 @@ const countUniqueSkills = (user) => new Set([
 ].filter((skill) => typeof skill === "string" && skill.trim()).map((skill) => skill.trim().toLowerCase())).size;
 
 const ProfileView = () => {
-  const { user, logout, refreshUser, deleteAccount } = useAuth();
+  const { user, refreshUser, deleteAccount } = useAuth();
   const userId = user?._id;
   const userRole = user?.role;
   const navigate = useNavigate();
@@ -102,15 +102,6 @@ const ProfileView = () => {
     : 100;
   const resumeIsPdf = user.resumeMimeType === "application/pdf"
     || /\.pdf(?:$|[?#])/i.test(user.resumeFileName || user.resumeUrl || "");
-
-  const handleLogout = async () => {
-    try {
-      await logout();
-      navigate("/login");
-    } catch (error) {
-      console.error("Logout failed:", error);
-    }
-  };
 
   const handleUnsubscribeEmailPreferences = async () => {
     setEmailPreferencesError("");
@@ -490,9 +481,6 @@ const ProfileView = () => {
               <Link to="/profile" className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400">
                 Edit profile
               </Link>
-              <button type="button" onClick={handleLogout} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-                Log out
-              </button>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-600">

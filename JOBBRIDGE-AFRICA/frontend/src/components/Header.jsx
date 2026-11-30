@@ -5,7 +5,7 @@ import { useAuth } from "../context/AuthContext";
 const Header = () => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { user, isAuthenticated, logout } = useAuth();
+  const { isAuthenticated, logout } = useAuth();
   const [elevated, setElevated] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [logoutError, setLogoutError] = useState("");
@@ -29,11 +29,6 @@ const Header = () => {
     "fixed top-0 inset-x-0 z-50 transition-all duration-300 backdrop-blur-md";
   const transparent = "bg-charcoal/80";
   const elevatedStyles = elevated ? "shadow-md bg-charcoal/95" : transparent;
-  const accountPath = user?.role === "employer"
-    ? "/employer-dashboard"
-    : user?.role === "job_seeker"
-      ? "/profile-view"
-      : "/dashboard";
   const handleLogout = async () => {
     setLogoutError("");
     setLoggingOut(true);
@@ -163,9 +158,6 @@ const Header = () => {
                   }`}
                 >
                   Dashboard
-                </NavLink>
-                <NavLink to={accountPath} className="whitespace-nowrap rounded-lg bg-white/90 px-3 py-2 text-sm font-semibold text-primary transition hover:bg-white">
-                  My account
                 </NavLink>
                 <button type="button" onClick={handleLogout} disabled={loggingOut} className="whitespace-nowrap rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white transition hover:bg-white/20 disabled:opacity-60">
                   {loggingOut ? "Signing out…" : "Sign out"}
@@ -322,7 +314,6 @@ const Header = () => {
               {isAuthenticated ? (
                 <>
                   <NavLink to="/dashboard" onClick={() => setMobileMenuOpen(false)} className="rounded-md bg-amber-400 px-4 py-2 text-center font-semibold text-charcoal transition hover:bg-amber-300">Dashboard</NavLink>
-                  <NavLink to={accountPath} onClick={() => setMobileMenuOpen(false)} className="rounded-md bg-white/90 px-4 py-2 text-center font-semibold text-primary transition hover:bg-white">My account</NavLink>
                   <button type="button" onClick={handleLogout} disabled={loggingOut} className="rounded-md bg-white/10 px-4 py-2 text-center font-semibold text-white transition hover:bg-white/20 disabled:opacity-60">{loggingOut ? "Signing out…" : "Sign out"}</button>
                 </>
               ) : (

@@ -22,7 +22,7 @@ const Register = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (isAuthenticated && !hasRegistered) navigate("/profile-view", { replace: true });
+    if (isAuthenticated && !hasRegistered) navigate("/dashboard", { replace: true });
   }, [hasRegistered, isAuthenticated, navigate]);
 
   const updateField = (event) =>
@@ -166,7 +166,7 @@ const Register = () => {
             termsAccepted={termsAccepted}
             privacyAccepted={privacyAccepted}
             enabled={termsAccepted && privacyAccepted && (form.role !== "employer" || Boolean(form.companyName.trim()))}
-            onComplete={() => navigate("/profile-view", { replace: true })}
+            onComplete={() => navigate("/dashboard", { replace: true })}
           />
         </div>
         <p className="mt-5 text-center text-sm text-slate-600">Already have an account? <Link to="/login" className="font-bold text-amber-700 hover:underline">Sign in</Link></p>

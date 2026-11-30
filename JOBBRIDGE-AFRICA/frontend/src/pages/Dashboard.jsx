@@ -1,44 +1,14 @@
+import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { Link, useNavigate } from "react-router-dom";
 import RecommendedRoles from "../components/RecommendedRoles";
 
 const Dashboard = () => {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
-
-  const handleLogout = async () => {
-    try {
-      await logout();
-      navigate("/login");
-    } catch (error) {
-      console.error("Logout failed:", error);
-    }
-  };
-
-  // Calculate profile completion percentage for job seekers
-  const calculateProfileCompletion = () => {
-    if (!user || user.role !== "job_seeker") return 100;
-
-    let completed = 0;
-    const total = 7;
-
-    if (user.profileImageUrl) completed++;
-    if (user.resumeUrl) completed++;
-    if (user.country) completed++;
-    if (user.bio) completed++;
-    if (user.education && user.education.length > 0) completed++;
-    if (user.experience && user.experience.length > 0) completed++;
-    if (user.skills && user.skills.length > 0) completed++;
-
-    return Math.round((completed / total) * 100);
-  };
-
-  const completionPercentage = calculateProfileCompletion();
+  const { user } = useAuth();
 
   if (!user) {
     return (
-      <div className="max-w-7xl mx-auto p-8 text-center">
-        <h2 className="text-2xl font-bold mb-4">
+      <div className="mx-auto max-w-7xl p-8 text-center">
+        <h2 className="mb-4 text-2xl font-bold">
           Please log in to access your dashboard
         </h2>
         <Link to="/login" className="text-primary hover:underline">
@@ -48,141 +18,219 @@ const Dashboard = () => {
     );
   }
 
+  const isJobSeeker = user.role === "job_seeker";
+  const profileFields = [
+    user.profileImageUrl,
+    user.resumeUrl,
+    user.country,
+    user.bio,
+    user.education?.length,
+    user.experience?.length,
+    user.skills?.length,
+  ];
+  const profileCompletion = isJobSeeker
+    ? Math.round((profileFields.filter(Boolean).length / profileFields.length) * 100)
+    : 100;
+  const roleLabel = isJobSeeker
+    ? "Job seeker"
+    : user.role === "employer"
+      ? "Employer"
+      : "Administrator";
+
   return (
-    <div className="max-w-7xl mx-auto p-8">
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-3xl font-bold">Welcome, {user.name}!</h1>
-        <button
-          onClick={handleLogout}
-          className="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700 transition"
-        >
-          Logout
-        </button>
-      </div>
+    <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
+      <header className="mb-7 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-sm font-semibold uppercase tracking-wide text-amber-800">
+            Account dashboard
+          </p>
+          <h1 className="mt-1 text-3xl font-bold text-slate-950">
+            Welcome, {user.name}
+          </h1>
+          <p className="mt-2 text-slate-600">
+            Your account, profile, and career activities in one place.
+          </p>
+        </div>
+        <span className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-900">
+          {roleLabel} account
+        </span>
+      </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-        <Link
-          to="/jobs"
-          className="bg-white p-6 rounded-lg shadow hover:shadow-lg transition"
-        >
-          <div className="text-4xl mb-3">🔍</div>
-          <h3 className="text-xl font-semibold mb-2">Search Jobs</h3>
-          <p className="text-gray-600">Find your dream job across Africa</p>
-        </Link>
-
-        <Link
-          to="/my-jobs"
-          className="bg-white p-6 rounded-lg shadow hover:shadow-lg transition"
-        >
-          <div className="text-4xl mb-3">📋</div>
-          <h3 className="text-xl font-semibold mb-2">My Jobs</h3>
-          <p className="text-gray-600">Track applications and interviews</p>
-        </Link>
-
-        <Link
-          to="/profile"
-          className="bg-white p-6 rounded-lg shadow hover:shadow-lg transition"
-        >
-          <div className="text-4xl mb-3">👤</div>
-          <h3 className="text-xl font-semibold mb-2">Profile</h3>
-          <p className="text-gray-600">Manage your profile and resume</p>
-        </Link>
-      </div>
-
-      {user.role === "job_seeker" && (
-        <>
-          {/* Profile Completion Card */}
-          <div className="bg-gradient-to-r from-primary to-yellow-500 p-6 rounded-lg shadow-lg mb-6 text-white">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-2xl font-bold">Profile Strength</h2>
-              <span className="text-4xl font-bold">
-                {completionPercentage}%
-              </span>
-            </div>
-
-            {/* Progress Bar */}
-            <div className="w-full bg-white/30 rounded-full h-4 mb-4 overflow-hidden">
+      <section
+        aria-label="Account activities"
+        className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+      >
+        {isJobSeeker ? (
+          <>
+            <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-600">Profile status</p>
+                  <p className="mt-1 text-3xl font-bold text-slate-950">
+                    {profileCompletion}%
+                  </p>
+                </div>
+                <span aria-hidden="true" className="text-2xl">👤</span>
+              </div>
               <div
-                className="bg-white h-full rounded-full transition-all duration-500"
-                style={{ width: `${completionPercentage}%` }}
-              ></div>
-            </div>
+                role="progressbar"
+                aria-label="Profile completeness"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={profileCompletion}
+                className="mt-4 h-2 overflow-hidden rounded-full bg-slate-100"
+              >
+                <div
+                  className="h-full rounded-full bg-amber-500 transition-all"
+                  style={{ width: `${profileCompletion}%` }}
+                />
+              </div>
+              <Link
+                to="/profile"
+                className="mt-4 inline-block text-sm font-semibold text-amber-800 hover:underline"
+              >
+                {profileCompletion === 100 ? "Review your profile" : "Complete your profile"} →
+              </Link>
+            </article>
 
-            {completionPercentage === 100 ? (
-              <p className="text-white/90 flex items-center gap-2">
-                <span>✅</span> Your profile is complete! Start applying for
-                jobs.
+            <Link
+              to="/my-jobs"
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-amber-400 hover:shadow-md"
+            >
+              <p className="text-sm font-semibold text-slate-600">Applications & saved jobs</p>
+              <h2 className="mt-1 text-xl font-bold text-slate-950">Track your jobs</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-600">
+                Review applications, update their status, and keep notes in your job tracker.
               </p>
-            ) : (
+              <span className="mt-3 inline-block text-sm font-semibold text-amber-800">
+                Open My Jobs →
+              </span>
+            </Link>
+
+            <Link
+              to="/profile?tab=alerts"
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-amber-400 hover:shadow-md"
+            >
+              <p className="text-sm font-semibold text-slate-600">Job alerts & newsletter</p>
+              <h2 className="mt-1 text-xl font-bold text-slate-950">Manage notifications</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-600">
+                Choose whether to receive job alerts and set their delivery frequency.
+              </p>
+              <span className="mt-3 inline-block text-sm font-semibold text-amber-800">
+                Update alert preferences →
+              </span>
+            </Link>
+          </>
+        ) : (
+          <>
+            <Link
+              to="/profile"
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-amber-400 hover:shadow-md"
+            >
+              <p className="text-sm font-semibold text-slate-600">Account profile</p>
+              <h2 className="mt-1 text-xl font-bold text-slate-950">Manage your details</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-600">
+                Keep your contact and professional information up to date.
+              </p>
+              <span className="mt-3 inline-block text-sm font-semibold text-amber-800">
+                Edit profile →
+              </span>
+            </Link>
+            {user.role === "employer" && (
+              <>
+                <Link
+                  to="/post-job"
+                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-amber-400 hover:shadow-md"
+                >
+                  <p className="text-sm font-semibold text-slate-600">Hiring</p>
+                  <h2 className="mt-1 text-xl font-bold text-slate-950">Post a job</h2>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">
+                    Reach qualified candidates across Africa.
+                  </p>
+                  <span className="mt-3 inline-block text-sm font-semibold text-amber-800">
+                    Create a job listing →
+                  </span>
+                </Link>
+                <Link
+                  to="/employer-dashboard"
+                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-amber-400 hover:shadow-md"
+                >
+                  <p className="text-sm font-semibold text-slate-600">Hiring activity</p>
+                  <h2 className="mt-1 text-xl font-bold text-slate-950">Manage applications</h2>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">
+                    Review candidates and manage your job listings.
+                  </p>
+                  <span className="mt-3 inline-block text-sm font-semibold text-amber-800">
+                    Open employer dashboard →
+                  </span>
+                </Link>
+              </>
+            )}
+          </>
+        )}
+      </section>
+
+      {isJobSeeker && (
+        <>
+          <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <p className="text-white/90 mb-2">
-                  Complete your profile to unlock all features:
+                <h2 className="text-xl font-bold text-slate-950">Profile summary</h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  {user.country || "Add your location"}{user.email ? ` · ${user.email}` : ""}
                 </p>
-                <ul className="text-sm text-white/80 space-y-1 mb-3">
-                  {!user.profileImageUrl && <li>• Upload profile photo</li>}
-                  {!user.resumeUrl && <li>• Upload resume/CV</li>}
-                  {!user.country && <li>• Add your country</li>}
-                  {!user.bio && <li>• Write a bio</li>}
-                  {(!user.education || user.education.length === 0) && (
-                    <li>• Add education</li>
-                  )}
-                  {(!user.experience || user.experience.length === 0) && (
-                    <li>• Add work experience</li>
-                  )}
-                  {(!user.skills || user.skills.length === 0) && (
-                    <li>• Add skills</li>
-                  )}
-                </ul>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  to="/profile-view"
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  View profile
+                </Link>
                 <Link
                   to="/profile"
-                  className="inline-block bg-white text-primary px-6 py-2 rounded-md hover:bg-gray-100 transition font-semibold"
+                  className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400"
                 >
-                  Complete Profile →
+                  Edit profile
                 </Link>
               </div>
-            )}
-          </div>
-
-          <RecommendedRoles />
-
-          <div className="bg-white p-6 rounded-lg shadow mb-6">
-            <h2 className="text-xl font-bold mb-4">Quick Actions</h2>
-            <div className="space-y-3">
+            </div>
+            <p className="mt-4 whitespace-pre-line leading-7 text-slate-700">
+              {user.bio || "Add a professional summary to introduce your experience and career goals."}
+            </p>
+            <div className="mt-5 grid gap-4 border-t border-slate-100 pt-4 sm:grid-cols-3">
+              <p className="text-sm text-slate-600">
+                <span className="block font-semibold text-slate-900">Experience</span>
+                {user.experience?.length || 0} {(user.experience?.length || 0) === 1 ? "role" : "roles"}
+              </p>
+              <p className="text-sm text-slate-600">
+                <span className="block font-semibold text-slate-900">Education</span>
+                {user.education?.length || 0} {(user.education?.length || 0) === 1 ? "entry" : "entries"}
+              </p>
+              <p className="text-sm text-slate-600">
+                <span className="block font-semibold text-slate-900">Resume</span>
+                {user.resumeUrl ? "Uploaded" : "Not uploaded"}
+              </p>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
               <Link
-                to="/profile"
-                className="w-full bg-primary text-black px-4 py-3 rounded-md hover:brightness-95 transition font-semibold text-left block"
+                to="/profile?tab=preferences"
+                className="rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-amber-50 hover:text-amber-900"
               >
-                📄 Upload Resume
+                Work preferences
               </Link>
               <Link
-                to="/profile"
-                className="w-full bg-secondary text-white px-4 py-3 rounded-md hover:brightness-95 transition font-semibold text-left block"
+                to="/profile?tab=alerts"
+                className="rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-amber-50 hover:text-amber-900"
               >
-                ✉️ Subscribe to Job Alerts
+                Job alerts
               </Link>
             </div>
+          </section>
+          <div className="mt-6">
+            <RecommendedRoles />
           </div>
         </>
-      )}
-
-      {user.role === "employer" && (
-        <div className="bg-white p-6 rounded-lg shadow">
-          <h2 className="text-xl font-bold mb-4">Employer Dashboard</h2>
-          <div className="flex gap-4">
-            <Link
-              to="/post-job"
-              className="bg-accent text-white px-6 py-3 rounded-md hover:bg-red-700 transition font-semibold"
-            >
-              Post a Job
-            </Link>
-            <Link
-              to="/employer-dashboard"
-              className="bg-primary text-black px-6 py-3 rounded-md hover:brightness-95 transition font-semibold"
-            >
-              Manage Applications
-            </Link>
-          </div>
-        </div>
       )}
     </div>
   );
