@@ -479,13 +479,20 @@ const Home = () => {
       <section className="mx-auto max-w-7xl px-6 py-8 md:px-8">
         <div className="grid gap-6 lg:grid-cols-3">
           <article className="rounded-2xl bg-white p-6 shadow-sm lg:col-span-2">
-            <h2 className="text-2xl font-bold text-charcoal">How JobBridge works</h2>
-            <ol className="mt-5 grid gap-4 sm:grid-cols-3">
+            <h2 className="text-2xl font-bold text-charcoal">See Matching in Action</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+              Explore a match, confirm the role is right for you, and choose where to apply.
+            </p>
+            <ol className="mt-5 grid gap-4 sm:grid-cols-2">
               {[
-                ["1. Discover", "Search jobs by role, location, work arrangement, and type."],
-                ["2. Prepare", "Review the full job description and tailor your application."],
-                ["3. Apply", "Apply directly or continue to the employer’s official site."],
-              ].map(([title, detail]) => <li key={title} className="rounded-xl bg-slate-50 p-4"><h3 className="font-bold">{title}</h3><p className="mt-2 text-sm text-slate-600">{detail}</p></li>)}
+                ["Review the role", "Check the full description, requirements, location, and eligibility."],
+                ["Choose how to apply", "Apply on JobBridge or continue to the employer’s official site."],
+              ].map(([title, detail]) => (
+                <li key={title} className="rounded-xl bg-slate-50 p-4">
+                  <h3 className="font-bold">{title}</h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">{detail}</p>
+                </li>
+              ))}
             </ol>
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <Link to="/employers" className="rounded-lg bg-terracotta px-5 py-3 font-semibold text-white">I’m an employer</Link>
