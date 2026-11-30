@@ -2,11 +2,13 @@ import axios from 'axios';
 import { createHash } from 'node:crypto';
 import { load } from 'cheerio';
 import Job from '../models/Job.js';
+import { alertJobSeekersOfNewJobs } from './jobDigestService.js';
 import { cleanHtmlSnippet } from '../utils/sanitizer.js';
 import {
   deriveJobSignals,
   isGeographicallyEligibleJob,
 } from '../utils/jobSignals.js';
+import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 
 export const MYJOBMAG_TARGETS = [
   {
@@ -162,6 +164,7 @@ export const ingestMyJobMagListings = async () => {
     listing,
   ])).values()];
   let upserted = 0;
+  const newJobIds = [];
   for (const listing of listings) {
     const normalized = normalizeMyJobMagListing(listing);
     if (!normalized) continue;
@@ -185,6 +188,8 @@ export const ingestMyJobMagListings = async () => {
           { upsert: true, runValidators: true },
         );
       if (result.upsertedCount || result.modifiedCount) upserted += 1;
+      const newJobId = getUpsertedJobId(result);
+      if (newJobId) newJobIds.push(newJobId);
     } catch (error) {
       if (error.code !== 11000) throw error;
       const duplicate = await Job.findOne({ sourceUrl: fields.sourceUrl }).select('_id');
@@ -198,6 +203,7 @@ export const ingestMyJobMagListings = async () => {
     }
   }
 
+  if (newJobIds.length) await alertJobSeekersOfNewJobs(newJobIds);
   console.info(`MyJobMag ingestion: ${listings.length} listings parsed, ${upserted} inserted or updated.`);
   return { fetched: listings.length, upserted };
 };

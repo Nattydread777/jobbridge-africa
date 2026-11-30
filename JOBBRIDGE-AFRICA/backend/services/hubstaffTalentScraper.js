@@ -2,12 +2,14 @@ import axios from 'axios';
 import { createHash } from 'node:crypto';
 import { load } from 'cheerio';
 import Job from '../models/Job.js';
+import { alertJobSeekersOfNewJobs } from './jobDigestService.js';
 import { cleanHtmlSnippet } from '../utils/sanitizer.js';
 import {
   deriveJobSignals,
   isGeographicallyEligibleJob,
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
+import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 
 const HUBSTAFF_ORIGIN = 'https://hubstafftalent.net';
 const MAX_PAGES = 50;
@@ -243,6 +245,7 @@ export const ingestHubstaffTalentJobs = async () => {
   let failedPages = 0;
   let pages = 0;
   let pageLimitReached = false;
+  const newJobIds = [];
   const seenListingUrls = new Set();
   let csrfToken = '';
   const firstPageUrl = buildHubstaffSearchPageUrl(1);
@@ -292,6 +295,8 @@ export const ingestHubstaffTalentJobs = async () => {
         }
         const result = await upsertHubstaffJob(normalized);
         if (result.upsertedCount || result.modifiedCount) upserted += 1;
+        const newJobId = getUpsertedJobId(result);
+        if (newJobId) newJobIds.push(newJobId);
       }
 
       console.info(`Hubstaff Talent page ${page}: parsed ${newListings.length} new remote listings.`);
@@ -307,6 +312,7 @@ export const ingestHubstaffTalentJobs = async () => {
   if (pageLimitReached) {
     console.warn(`Hubstaff Talent pagination stopped at the safety limit of ${MAX_PAGES} pages.`);
   }
+  if (newJobIds.length) await alertJobSeekersOfNewJobs(newJobIds);
   console.info(`Hubstaff Talent ingestion: ${pages} pages, ${fetched} fetched, ${upserted} inserted or updated, ${skipped} skipped, ${failedPages} failed pages.`);
   return { pages, fetched, upserted, skipped, failedPages, pageLimitReached };
 };

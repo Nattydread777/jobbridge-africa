@@ -28,12 +28,19 @@ import {
   parseHubstaffTalentListings,
 } from '../services/hubstaffTalentScraper.js';
 import { cleanHtmlDescription, cleanHtmlSnippet } from '../utils/sanitizer.js';
+import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 
 const employer = {
   _id: '64c000000000000000000001',
   companyName: 'Example Company',
   email: 'jobs@example.com',
 };
+
+test('new-job alert dispatch receives only IDs created by upserts', () => {
+  const insertedId = 'new-job-id';
+  assert.equal(getUpsertedJobId({ upsertedId: insertedId }), insertedId);
+  assert.equal(getUpsertedJobId({ upsertedCount: 0, modifiedCount: 1 }), null);
+});
 
 test('normalizes Greenhouse-style webhook payloads and links them to the employer', () => {
   const job = normalizeWebhookJobPayload({

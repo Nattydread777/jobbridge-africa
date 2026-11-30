@@ -4,8 +4,8 @@ import Job from '../models/Job.js';
 import JobDigestDelivery from '../models/JobDigestDelivery.js';
 import User from '../models/userModel.js';
 import {
+  createJobAlertUnsubscribeUrl,
   createJobAlertUnsubscribeApiUrl,
-  getFrontendBaseUrl,
   sendJobDigestEmail,
 } from './emailService.js';
 import { rankJobsForUser, isRecommendationProfileReady } from './jobRecommendationService.js';
@@ -62,22 +62,16 @@ export const createUnsubscribeToken = (user) => {
   );
 };
 
-const createUnsubscribeUrl = (token) => {
-  const url = new URL('/unsubscribe-job-alerts', getFrontendBaseUrl());
-  url.searchParams.set('token', token);
-  return url.toString();
-};
-
 export const selectPersonalizedDigestJobs = (user, jobs) => rankJobsForUser(user, jobs)
   .filter(({ score }) => score >= MIN_DIGEST_MATCH_SCORE)
   .slice(0, 20);
 
-const recommendationJobsFor = async (user) => {
+const recommendationJobsFor = async (user, jobIds) => {
+  const filters = [buildEligibleActiveJobFilter(user.languages)];
+  if (Array.isArray(jobIds)) filters.push({ _id: { $in: jobIds } });
   const jobs = await Job.find({
-    $and: [
-      buildEligibleActiveJobFilter(user.languages),
-    ],
-  }).sort({ lastSeenAt: -1, createdAt: -1 }).limit(200);
+    $and: filters,
+  }).sort({ lastSeenAt: -1, createdAt: -1 }).limit(Array.isArray(jobIds) ? jobIds.length : 200);
   return selectPersonalizedDigestJobs(user, jobs);
 };
 
@@ -178,7 +172,7 @@ const markDeliveryFailure = async (user, jobs, error) => {
   }));
 };
 
-export const deliverJobDigestForUser = async (userId, { forceWelcome = false } = {}) => {
+export const deliverJobDigestForUser = async (userId, { forceWelcome = false, jobIds } = {}) => {
   const user = await User.findById(userId).select(privateUserFields);
   if (!user || user.role !== 'job_seeker' || user.emailVerified !== true
     || !user.jobAlertPreferences?.enabled
@@ -200,7 +194,7 @@ export const deliverJobDigestForUser = async (userId, { forceWelcome = false } =
       lockedUser.jobAlertPreferences.unsubscribeVersion = randomUUID().replace(/-/g, '');
       await lockedUser.save();
     }
-    const matches = await recommendationJobsFor(lockedUser);
+    const matches = await recommendationJobsFor(lockedUser, jobIds);
     const jobsToSend = await loadEligibleDigestJobs(lockedUser, matches, now);
     if (!jobsToSend.length) {
       await releaseDigestLock(lockedUser._id, lockToken, {
@@ -229,7 +223,7 @@ export const deliverJobDigestForUser = async (userId, { forceWelcome = false } =
         recipient: lockedUser.email,
         name: lockedUser.name,
         jobs: jobsToSend,
-        unsubscribeUrl: createUnsubscribeUrl(unsubscribeToken),
+        unsubscribeUrl: createJobAlertUnsubscribeUrl(unsubscribeToken),
         listUnsubscribeUrl: createJobAlertUnsubscribeApiUrl(unsubscribeToken),
         context: isWelcome
           ? 'Welcome to JobBridge Africa. These roles are a starting point based on the profile details you shared.'
@@ -260,6 +254,37 @@ export const deliverJobDigestForUser = async (userId, { forceWelcome = false } =
     });
     throw error;
   }
+};
+
+export const alertJobSeekersOfNewJobs = async (jobIds) => {
+  const newJobIds = [...new Set((jobIds || []).filter(Boolean).map(String))];
+  if (!newJobIds.length) return { checked: 0, sent: 0, failed: 0 };
+
+  let optedInUsers;
+  try {
+    optedInUsers = await User.find({
+      role: 'job_seeker',
+      emailVerified: true,
+      'jobAlertPreferences.enabled': true,
+    }).select('_id');
+  } catch (error) {
+    console.error('Could not load opted-in seekers for new-job alerts:', error.message);
+    return { checked: 0, sent: 0, failed: 1 };
+  }
+
+  let sent = 0;
+  let failed = 0;
+  for (const user of optedInUsers) {
+    try {
+      const result = await deliverJobDigestForUser(user._id, { jobIds: newJobIds });
+      if (result.sent) sent += 1;
+      else if (result.reason === 'delivery-failed') failed += 1;
+    } catch (error) {
+      failed += 1;
+      console.error(`New-job alert failed for user ${user._id}:`, error.message);
+    }
+  }
+  return { checked: optedInUsers.length, sent, failed };
 };
 
 let schedulerRunning = false;

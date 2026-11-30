@@ -5,8 +5,8 @@ import Job from '../models/Job.js';
 import JobDigestDelivery from '../models/JobDigestDelivery.js';
 import User from '../models/userModel.js';
 import {
+  alertJobSeekersOfNewJobs,
   createUnsubscribeToken,
-  deliverJobDigestForUser,
   isDigestDue,
   selectPersonalizedDigestJobs,
 } from '../services/jobDigestService.js';
@@ -123,9 +123,30 @@ test('unsubscribe tokens are signed for one user and alert purpose', () => {
   }
 });
 
+test('new-job alert dispatch selects only verified opted-in job seekers', async () => {
+  const previousFind = User.find;
+  let filter;
+  User.find = (query) => {
+    filter = query;
+    return { select: async () => [] };
+  };
+  try {
+    const result = await alertJobSeekersOfNewJobs(['new-job']);
+    assert.deepEqual(result, { checked: 0, sent: 0, failed: 0 });
+    assert.deepEqual(filter, {
+      role: 'job_seeker',
+      emailVerified: true,
+      'jobAlertPreferences.enabled': true,
+    });
+  } finally {
+    User.find = previousFind;
+  }
+});
+
 test('due failed delivery retries cadence and sends matched jobs to the registered email', async () => {
   const previousMethods = {
     userFindById: User.findById,
+    userFind: User.find,
     userFindOneAndUpdate: User.findOneAndUpdate,
     userUpdateOne: User.updateOne,
     userExists: User.exists,
@@ -186,7 +207,8 @@ test('due failed delivery retries cadence and sends matched jobs to the register
     source: 'aggregated',
   });
   const sentMessages = [];
-  user.jobAlertPreferences.lastDigestCheckAt = now;
+  let queriedJobIds;
+  let existingDeliveries = [];
 
   process.env.JOB_ALERT_UNSUBSCRIBE_SECRET = 'test-alert-secret';
   process.env.FRONTEND_URL = 'https://jobbridgeafrica.com';
@@ -199,27 +221,43 @@ test('due failed delivery retries cadence and sends matched jobs to the register
     return { ok: true, json: async () => ({ id: 'digest-email' }) };
   };
   const userQuery = { select: async () => user };
+  User.find = () => ({ select: async () => [{ _id: user._id }] });
   User.findById = () => userQuery;
   User.findOneAndUpdate = () => ({ select: async () => user });
   User.updateOne = async () => ({ modifiedCount: 1 });
   User.exists = async () => true;
-  Job.find = () => ({
-    sort() { return this; },
-    limit: async () => [matchingJob],
-  });
-  JobDigestDelivery.find = () => ({ select: async () => [] });
+  Job.find = (query) => {
+    queriedJobIds = query.$and.find((filter) => filter._id)?._id?.$in;
+    return {
+      sort() { return this; },
+      limit: async () => [matchingJob],
+    };
+  };
+  JobDigestDelivery.find = () => ({ select: async () => existingDeliveries });
   JobDigestDelivery.exists = async () => true;
   JobDigestDelivery.bulkWrite = async () => ({});
   JobDigestDelivery.updateMany = async () => ({ modifiedCount: 1 });
 
   try {
-    const result = await deliverJobDigestForUser(user._id);
-    assert.deepEqual(result, { sent: true, count: 1 });
+    const result = await alertJobSeekersOfNewJobs(['matching-role']);
+    assert.deepEqual(result, { checked: 1, sent: 1, failed: 0 });
+    assert.deepEqual(queriedJobIds, ['matching-role']);
     assert.equal(sentMessages.length, 1);
     assert.equal(sentMessages[0].to, user.email);
     assert.equal(sentMessages[0].headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+
+    existingDeliveries = [{
+      jobId: 'matching-role',
+      status: 'sent',
+      updatedAt: new Date(),
+      nextAttemptAt: null,
+    }];
+    const duplicateResult = await alertJobSeekersOfNewJobs(['matching-role']);
+    assert.deepEqual(duplicateResult, { checked: 1, sent: 0, failed: 0 });
+    assert.equal(sentMessages.length, 1);
   } finally {
     User.findById = previousMethods.userFindById;
+    User.find = previousMethods.userFind;
     User.findOneAndUpdate = previousMethods.userFindOneAndUpdate;
     User.updateOne = previousMethods.userUpdateOne;
     User.exists = previousMethods.userExists;

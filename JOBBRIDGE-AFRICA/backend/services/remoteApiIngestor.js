@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { createHash } from 'node:crypto';
 import Job from '../models/Job.js';
+import { alertJobSeekersOfNewJobs } from './jobDigestService.js';
 import { cleanHtmlSnippet } from '../utils/sanitizer.js';
 import {
   deriveJobSignals,
@@ -9,6 +10,7 @@ import {
   WORLDWIDE_PATTERN,
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
+import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 
 const HIMALAYAS_API = 'https://himalayas.app/jobs/api/search';
 const REMOTIVE_API = 'https://remotive.com/api/remote-jobs';
@@ -174,6 +176,7 @@ const upsertJobs = async (sourceName, rawJobs) => {
   let accepted = 0;
   let rejected = 0;
   let upserted = 0;
+  const newJobIds = [];
 
   for (const rawJob of rawJobs) {
     const normalized = normalizeRemoteJob(sourceName, rawJob);
@@ -189,10 +192,12 @@ const upsertJobs = async (sourceName, rawJobs) => {
     );
     accepted += 1;
     if (result.upsertedCount || result.modifiedCount) upserted += 1;
+    const newJobId = getUpsertedJobId(result);
+    if (newJobId) newJobIds.push(newJobId);
   }
 
   console.info(`${sourceName} ingestion: ${rawJobs.length} fetched, ${accepted} geographically eligible accepted, ${rejected} rejected, ${upserted} inserted or updated.`);
-  return { fetched: rawJobs.length, accepted, rejected, upserted };
+  return { fetched: rawJobs.length, accepted, rejected, upserted, newJobIds };
 };
 
 const getJson = async (url, params = {}) => {
@@ -214,6 +219,7 @@ export const ingestHimalayasRemoteJobs = async () => {
   let accepted = 0;
   let rejected = 0;
   let upserted = 0;
+  const newJobIds = [];
   const seenPages = new Set();
 
   for (let page = 1; page <= HIMALAYAS_MAX_PAGES; page += 1) {
@@ -232,6 +238,7 @@ export const ingestHimalayasRemoteJobs = async () => {
       accepted += result.accepted;
       rejected += result.rejected;
       upserted += result.upserted;
+      newJobIds.push(...result.newJobIds);
 
       const totalPages = Number(
         payload?.totalPages
@@ -250,6 +257,7 @@ export const ingestHimalayasRemoteJobs = async () => {
     }
   }
 
+  if (newJobIds.length) await alertJobSeekersOfNewJobs(newJobIds);
   return { sourceName: 'Himalayas', fetched, accepted, rejected, upserted };
 };
 
@@ -257,7 +265,9 @@ export const ingestRemotiveRemoteJobs = async () => {
   try {
     const payload = await getJson(REMOTIVE_API);
     const result = await upsertJobs('Remotive', getRemotiveJobs(payload));
-    return { sourceName: 'Remotive', ...result };
+    if (result.newJobIds.length) await alertJobSeekersOfNewJobs(result.newJobIds);
+    const { newJobIds, ...summary } = result;
+    return { sourceName: 'Remotive', ...summary };
   } catch (error) {
     console.error('Remotive API ingestion failed:', error.message);
     return { sourceName: 'Remotive', fetched: 0, accepted: 0, rejected: 0, upserted: 0, error: error.message };

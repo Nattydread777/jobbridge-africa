@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import Job from '../models/Job.js';
+import { alertJobSeekersOfNewJobs } from './jobDigestService.js';
 import { cleanHtmlDescription, cleanHtmlSnippet } from '../utils/sanitizer.js';
 import {
   buildGeographicallyEligibleJobFilter,
@@ -7,6 +8,7 @@ import {
   isGeographicallyEligibleJob,
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
+import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 
 const HIMALAYAS_API = 'https://himalayas.app/jobs/api';
 const PAGE_SIZE = 20;
@@ -234,6 +236,7 @@ export const ingestHimalayasJobs = async () => {
   let skipped = 0;
   let pages = 0;
   let stalePages = 0;
+  const newJobIds = [];
   const seenCursors = new Set();
 
   do {
@@ -298,6 +301,8 @@ export const ingestHimalayasJobs = async () => {
           { upsert: true },
         );
         if (result.upsertedCount || result.modifiedCount) upserted += 1;
+        const newJobId = getUpsertedJobId(result);
+        if (newJobId) newJobIds.push(newJobId);
       } catch (error) {
         if (error.code !== 11000) throw error;
         const conflictingListing = await Job.exists({
@@ -342,6 +347,7 @@ export const ingestHimalayasJobs = async () => {
   if (removedFallbacks.deletedCount) {
     console.info(`Removed ${removedFallbacks.deletedCount} sample fallback listings after a successful feed sync.`);
   }
+  if (newJobIds.length) await alertJobSeekersOfNewJobs(newJobIds);
   return {
     pages,
     fetched,

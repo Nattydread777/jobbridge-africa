@@ -90,6 +90,13 @@ export const createJobAlertUnsubscribeApiUrl = (token) => {
   return url.toString();
 };
 
+export const createJobAlertUnsubscribeUrl = (token) => {
+  if (!token) throw new Error('Job alert unsubscribe token is required.');
+  const url = new URL('/unsubscribe-job-alerts', getFrontendBaseUrl());
+  url.searchParams.set('token', token);
+  return url.toString();
+};
+
 const postedTimeFor = (value) => {
   const postedAt = new Date(value);
   if (!value || Number.isNaN(postedAt.getTime())) return 'Posted recently';
@@ -124,6 +131,7 @@ export const sendJobDigestEmail = async ({
   unsubscribeUrl,
   listUnsubscribeUrl,
   context = 'These roles were selected using the skills, experience, and work preferences on your profile.',
+  subject,
 }) => {
   if (!recipient || !Array.isArray(jobs) || !jobs.length || !unsubscribeUrl || !listUnsubscribeUrl) {
     throw new Error('A job digest requires a recipient, matching roles, and working unsubscribe URLs.');
@@ -202,7 +210,7 @@ export const sendJobDigestEmail = async ({
 
   return sendTransactionalEmail({
     to: recipient,
-    subject: `Job matches for your profile (${jobs.length})`,
+    subject: subject || `Job matches for your profile (${jobs.length})`,
     text,
     html,
     headers: {
@@ -211,6 +219,12 @@ export const sendJobDigestEmail = async ({
     },
   });
 };
+
+export const sendSimilarJobsEmail = async (options) => sendJobDigestEmail({
+  ...options,
+  subject: 'Similar job matches for you',
+  context: 'Because you recently applied for a role, these other opportunities match your profile.',
+});
 
 const createTransporter = () => {
   const emailFrom = getEmailFromAddress('smtp');

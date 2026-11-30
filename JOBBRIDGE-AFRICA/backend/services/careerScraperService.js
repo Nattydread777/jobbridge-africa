@@ -5,11 +5,13 @@ import { isIP } from 'node:net';
 import https from 'node:https';
 import { load } from 'cheerio';
 import Job from '../models/Job.js';
+import { alertJobSeekersOfNewJobs } from './jobDigestService.js';
 import {
   deriveJobSignals,
   isGeographicallyEligibleJob,
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
+import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 
 const USER_AGENT = 'JobBridgeAfrica-JobPostingCrawler/1.0 (+https://jobbridgeafrica.com)';
 const REQUEST_TIMEOUT_MS = 15000;
@@ -532,7 +534,10 @@ const upsertPosting = async (posting, rootUrl, crawledAt, companyNameOverride) =
     },
     { upsert: true, runValidators: true },
   );
-  return result.upsertedCount > 0 || result.modifiedCount > 0;
+  return {
+    changed: result.upsertedCount > 0 || result.modifiedCount > 0,
+    newJobId: getUpsertedJobId(result),
+  };
 };
 
 const markMissingOrExpiredListings = async (rootUrl, crawledAt, seenKeys, discoveryComplete) => {
@@ -630,18 +635,22 @@ export const crawlCareerDomain = async (target) => {
   }
   const seenKeys = new Set();
   let upserted = 0;
+  const newJobIds = [];
   for (const posting of postings) {
     const normalized = normalizeSchemaJobPosting(posting, rootUrl, crawledAt, companyName);
     if (!normalized) continue;
     if (seenKeys.has(normalized.sourceKey)) continue;
     seenKeys.add(normalized.sourceKey);
     try {
-      if (await upsertPosting(posting, rootUrl, crawledAt, companyName)) upserted += 1;
+      const result = await upsertPosting(posting, rootUrl, crawledAt, companyName);
+      if (result.changed) upserted += 1;
+      if (result.newJobId) newJobIds.push(result.newJobId);
     } catch (error) {
       console.error(`Failed to upsert ${rootUrl.hostname} job "${posting.title}":`, error.message);
     }
   }
 
+  if (newJobIds.length) await alertJobSeekersOfNewJobs(newJobIds);
   const discoveryComplete = !capped && pages.length < MAX_DISCOVERY_PAGES && failedPages === 0;
   const cleanup = await markMissingOrExpiredListings(rootUrl, crawledAt, seenKeys, discoveryComplete);
   console.info(

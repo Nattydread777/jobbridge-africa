@@ -7,6 +7,7 @@ import TailoredCv from '../models/TailoredCv.js';
 import User from '../models/userModel.js';
 import cloudinary from '../config/cloudinary.js';
 import { sendEmployerApplicationNotification } from '../services/emailService.js';
+import { sendSimilarJobsAfterApplication } from '../services/similarJobsService.js';
 
 // @desc    Submit job application
 // @route   POST /api/applications
@@ -48,7 +49,8 @@ export const submitApplication = asyncHandler(async (req, res) => {
     throw new Error('You have already applied for this job');
   }
 
-  const applicant = await User.findById(req.user._id);
+  const applicant = await User.findById(req.user._id)
+    .select('+jobAlertPreferences.unsubscribeVersion');
   if (!applicant || applicant.role !== 'job_seeker') {
     res.status(403);
     throw new Error('Only job seekers can apply for jobs.');
@@ -118,6 +120,12 @@ export const submitApplication = asyncHandler(async (req, res) => {
       notificationSent = true;
     } catch (notificationError) {
       console.error(`Application ${application._id} saved, but employer email failed:`, notificationError.message);
+    }
+
+    try {
+      await sendSimilarJobsAfterApplication({ applicant, appliedJobId: job._id });
+    } catch (similarJobsError) {
+      console.error(`Application ${application._id} saved, but similar-jobs email failed:`, similarJobsError.message);
     }
 
     res.status(201).json({
