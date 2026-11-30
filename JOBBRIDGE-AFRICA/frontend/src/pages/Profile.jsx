@@ -736,7 +736,7 @@ const Profile = () => {
       <div className="max-w-5xl mx-auto">
         <div className="mb-6">
           <Link
-            to="/profile-view"
+            to="/dashboard"
             className="text-primary hover:underline inline-flex items-center gap-2 mb-4"
           >
             ← Back to Dashboard

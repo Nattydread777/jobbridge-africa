@@ -154,6 +154,16 @@ const Header = () => {
             </NavLink>
             {isAuthenticated ? (
               <>
+                <NavLink
+                  to="/dashboard"
+                  className={({ isActive }) => `whitespace-nowrap rounded-lg border px-3 py-2 text-sm font-semibold transition ${
+                    isActive
+                      ? "border-amber-300 bg-amber-300 text-charcoal"
+                      : "border-amber-300/70 bg-white/10 text-white hover:bg-white/20"
+                  }`}
+                >
+                  Dashboard
+                </NavLink>
                 <NavLink to={accountPath} className="whitespace-nowrap rounded-lg bg-white/90 px-3 py-2 text-sm font-semibold text-primary transition hover:bg-white">
                   My account
                 </NavLink>
@@ -311,6 +321,7 @@ const Header = () => {
               </NavLink>
               {isAuthenticated ? (
                 <>
+                  <NavLink to="/dashboard" onClick={() => setMobileMenuOpen(false)} className="rounded-md bg-amber-400 px-4 py-2 text-center font-semibold text-charcoal transition hover:bg-amber-300">Dashboard</NavLink>
                   <NavLink to={accountPath} onClick={() => setMobileMenuOpen(false)} className="rounded-md bg-white/90 px-4 py-2 text-center font-semibold text-primary transition hover:bg-white">My account</NavLink>
                   <button type="button" onClick={handleLogout} disabled={loggingOut} className="rounded-md bg-white/10 px-4 py-2 text-center font-semibold text-white transition hover:bg-white/20 disabled:opacity-60">{loggingOut ? "Signing out…" : "Sign out"}</button>
                 </>

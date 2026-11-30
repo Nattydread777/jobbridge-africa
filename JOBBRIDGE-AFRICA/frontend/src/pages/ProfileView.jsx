@@ -484,6 +484,9 @@ const ProfileView = () => {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
+              <Link to="/dashboard" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                Dashboard
+              </Link>
               <Link to="/profile" className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400">
                 Edit profile
               </Link>
