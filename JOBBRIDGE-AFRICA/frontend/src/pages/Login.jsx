@@ -36,8 +36,8 @@ const Login = () => {
   };
 
   return (
-    <main className="mx-auto grid min-h-[calc(100vh-7rem)] max-w-6xl items-stretch gap-8 px-4 py-10 md:grid-cols-[1.05fr_0.95fr] md:px-8">
-      <section className="flex flex-col justify-between rounded-3xl bg-slate-950 p-8 text-white shadow-xl md:p-12">
+    <main className="mx-auto grid min-h-[calc(100vh-7rem)] w-full max-w-6xl grid-cols-1 items-stretch gap-6 overflow-x-hidden px-4 py-10 sm:px-6 md:grid-cols-[1.05fr_0.95fr] md:gap-8">
+      <section className="flex min-w-0 flex-col justify-between rounded-3xl bg-slate-950 p-6 text-white shadow-xl sm:p-8 md:p-12">
         <Link to="/" className="w-fit text-lg font-black tracking-tight">
           JobBridge <span className="text-amber-400">Africa</span>
         </Link>
@@ -55,8 +55,8 @@ const Login = () => {
         <p className="text-sm text-slate-400">Building pathways to decent work across Africa · UN SDG 8</p>
       </section>
 
-      <section className="flex items-center justify-center rounded-3xl border border-slate-200 bg-white p-6 shadow-lg md:p-10">
-        <div className="w-full max-w-md">
+      <section className="flex min-w-0 items-center justify-center rounded-3xl border border-slate-200 bg-white p-6 shadow-lg sm:p-8 md:p-10">
+        <div className="mx-auto w-full max-w-md min-w-0">
           <form onSubmit={handleLogin} className="space-y-5">
             {location.state?.accountDeleted && (
               <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">

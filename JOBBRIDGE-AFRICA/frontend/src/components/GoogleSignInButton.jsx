@@ -41,28 +41,47 @@ const GoogleSignInButton = ({
   useEffect(() => {
     if (!CLIENT_ID || !enabled) return undefined;
     let active = true;
+    let initialized = false;
+    let renderedWidth = 0;
+    let resizeObserver;
     const scriptId = "google-identity-services";
     let script = document.getElementById(scriptId);
     const handleError = () => setMessage("Google sign-in could not load. Please use email and password.");
     const initialize = () => {
       if (!active || !window.google?.accounts?.id || !buttonRef.current) return;
-      window.google.accounts.id.initialize({
-        client_id: CLIENT_ID,
-        callback: (response) => callbackRef.current?.(response),
-      });
+      const width = Math.min(320, Math.floor(buttonRef.current.clientWidth));
+      if (!width || width === renderedWidth) return;
+      if (!initialized) {
+        window.google.accounts.id.initialize({
+          client_id: CLIENT_ID,
+          callback: (response) => callbackRef.current?.(response),
+        });
+        initialized = true;
+      }
+      renderedWidth = width;
       buttonRef.current.replaceChildren();
       window.google.accounts.id.renderButton(buttonRef.current, {
         theme: "outline",
         size: "large",
         shape: "rectangular",
         text: "continue_with",
-        width: 320,
+        width,
       });
       setScriptReady(true);
+    };
+    const observeSize = () => {
+      if (!buttonRef.current) return;
+      if (typeof ResizeObserver !== "undefined") {
+        resizeObserver = new ResizeObserver(initialize);
+        resizeObserver.observe(buttonRef.current);
+      } else {
+        window.addEventListener("resize", initialize);
+      }
     };
 
     if (window.google?.accounts?.id) {
       initialize();
+      observeSize();
     } else {
       if (!script) {
         script = document.createElement("script");
@@ -72,12 +91,24 @@ const GoogleSignInButton = ({
         script.defer = true;
         document.head.appendChild(script);
       }
-      script.addEventListener("load", initialize);
+      const handleLoad = () => {
+        initialize();
+        observeSize();
+      };
+      script.addEventListener("load", handleLoad);
       script.addEventListener("error", handleError);
+      return () => {
+        active = false;
+        resizeObserver?.disconnect();
+        window.removeEventListener("resize", initialize);
+        script?.removeEventListener("load", handleLoad);
+        script?.removeEventListener("error", handleError);
+      };
     }
     return () => {
       active = false;
-      script?.removeEventListener("load", initialize);
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", initialize);
       script?.removeEventListener("error", handleError);
     };
   }, [enabled]);
@@ -90,8 +121,8 @@ const GoogleSignInButton = ({
   }
 
   return (
-    <div className="grid justify-items-center gap-2">
-      <div ref={buttonRef} aria-label="Continue with Google" />
+    <div className="grid w-full justify-items-center gap-2">
+      <div ref={buttonRef} className="w-full" aria-label="Continue with Google" />
       {message && <p role="alert" className="text-sm text-red-700">{message}</p>}
       {!scriptReady && !message && <p className="text-xs text-slate-500">Loading Google sign-in…</p>}
     </div>
