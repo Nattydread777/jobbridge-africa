@@ -13,13 +13,15 @@ import {
 import { isRecommendationProfileReady } from './jobRecommendationService.js';
 
 export const sendSimilarJobsAfterApplication = async ({ applicant, appliedJobId }) => {
-  if (
-    applicant?.role !== 'job_seeker'
-    || applicant.emailVerified !== true
-    || applicant.jobAlertPreferences?.enabled !== true
-    || !isRecommendationProfileReady(applicant)
-  ) {
-    return { sent: false, reason: 'not-subscribed-or-not-eligible' };
+  if (!applicant || applicant.role !== 'job_seeker') {
+    return { sent: false, reason: 'not-job-seeker' };
+  }
+  if (applicant.emailVerified !== true) return { sent: false, reason: 'email-unverified' };
+  if (applicant.jobAlertPreferences?.enabled !== true) {
+    return { sent: false, reason: 'alerts-disabled' };
+  }
+  if (!isRecommendationProfileReady(applicant)) {
+    return { sent: false, reason: 'profile-incomplete' };
   }
 
   const applications = await Application.find({ applicant: applicant._id }).select('job');

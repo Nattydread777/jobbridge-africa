@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createServer } from 'node:net';
 import assert from 'node:assert/strict';
 import {
   createJobAlertUnsubscribeApiUrl,
@@ -232,5 +233,143 @@ test('password reset and verification emails use Resend when it is the configure
     if (previous.emailPass === undefined) delete process.env.EMAIL_PASS;
     else process.env.EMAIL_PASS = previous.emailPass;
     globalThis.fetch = previous.fetch;
+  }
+});
+
+test('verification delivery times out and logs provider diagnostics when Resend stalls', async () => {
+  const environmentKeys = [
+    'RESEND_API_KEY',
+    'RESEND_FROM',
+    'EMAIL_DELIVERY_TIMEOUT_MS',
+    'FRONTEND_URL',
+  ];
+  const previousEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
+  const previousFetch = globalThis.fetch;
+  const previousConsoleError = console.error;
+  const loggedErrors = [];
+  process.env.RESEND_API_KEY = 'test-resend-key';
+  process.env.RESEND_FROM = 'verified@example.com';
+  process.env.EMAIL_DELIVERY_TIMEOUT_MS = '10';
+  console.error = (...args) => loggedErrors.push(args);
+  globalThis.fetch = async (_url, { signal }) => new Promise((_, reject) => {
+    const rejectOnAbort = () => reject(signal.reason);
+    if (signal.aborted) rejectOnAbort();
+    else signal.addEventListener('abort', rejectOnAbort, { once: true });
+  });
+
+  try {
+    await assert.rejects(sendEmailVerification({
+      recipient: 'candidate@example.com',
+      name: 'Candidate',
+      verificationUrl: 'https://jobbridgeafrica.com/verify-email/token',
+    }));
+    const diagnostic = loggedErrors.find(([message]) => message === 'Email delivery failed');
+    assert.equal(diagnostic[1].provider, 'resend');
+    assert.match(diagnostic[1].code, /TimeoutError/);
+  } finally {
+    environmentKeys.forEach((key) => {
+      if (previousEnvironment[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnvironment[key];
+    });
+    globalThis.fetch = previousFetch;
+    console.error = previousConsoleError;
+  }
+});
+
+test('SMTP misconfiguration logs the host and port without exposing credentials', async () => {
+  const environmentKeys = [
+    'RESEND_API_KEY',
+    'EMAIL_USER',
+    'EMAIL_PASS',
+    'EMAIL_HOST',
+    'EMAIL_PORT',
+    'EMAIL_SECURE',
+    'SMTP_FROM',
+    'EMAIL_FROM',
+  ];
+  const previousEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
+  const previousConsoleError = console.error;
+  const loggedErrors = [];
+  environmentKeys.forEach((key) => delete process.env[key]);
+  process.env.EMAIL_HOST = 'smtp.example.com';
+  process.env.EMAIL_PORT = '587';
+  process.env.SMTP_FROM = 'support@example.com';
+  console.error = (...args) => loggedErrors.push(args);
+
+  try {
+    await assert.rejects(sendEmailVerification({
+      recipient: 'candidate@example.com',
+      name: 'Candidate',
+      verificationUrl: 'https://jobbridgeafrica.com/verify-email/token',
+    }), /SMTP delivery is not configured/);
+    const diagnostic = loggedErrors.find(([message]) => message === 'Email delivery failed');
+    assert.equal(diagnostic[1].provider, 'smtp');
+    assert.equal(diagnostic[1].host, 'smtp.example.com');
+    assert.equal(diagnostic[1].port, 587);
+    assert.deepEqual(
+      Object.keys(diagnostic[1]).sort(),
+      ['code', 'host', 'message', 'port', 'provider', 'secure'],
+    );
+  } finally {
+    environmentKeys.forEach((key) => {
+      if (previousEnvironment[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnvironment[key];
+    });
+    console.error = previousConsoleError;
+  }
+});
+
+test('slow SMTP greeting hits the delivery deadline and logs connection diagnostics', async () => {
+  const environmentKeys = [
+    'RESEND_API_KEY',
+    'EMAIL_USER',
+    'EMAIL_PASS',
+    'EMAIL_HOST',
+    'EMAIL_PORT',
+    'EMAIL_SECURE',
+    'EMAIL_DELIVERY_TIMEOUT_MS',
+    'SMTP_FROM',
+  ];
+  const previousEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
+  const previousConsoleError = console.error;
+  const loggedErrors = [];
+  const sockets = new Set();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const port = server.address().port;
+  process.env.EMAIL_USER = 'smtp-user';
+  process.env.EMAIL_PASS = 'smtp-test-secret';
+  process.env.EMAIL_HOST = '127.0.0.1';
+  process.env.EMAIL_PORT = String(port);
+  process.env.EMAIL_SECURE = 'false';
+  process.env.EMAIL_DELIVERY_TIMEOUT_MS = '50';
+  process.env.SMTP_FROM = 'support@example.com';
+  console.error = (...args) => loggedErrors.push(args);
+
+  try {
+    await assert.rejects(sendEmailVerification({
+      recipient: 'candidate@example.com',
+      name: 'Candidate',
+      verificationUrl: 'https://jobbridgeafrica.com/verify-email/token',
+    }));
+    const diagnostic = loggedErrors.find(([message]) => message === 'Email delivery failed');
+    assert.equal(diagnostic[1].provider, 'smtp');
+    assert.equal(diagnostic[1].host, '127.0.0.1');
+    assert.equal(diagnostic[1].port, port);
+    assert.equal(diagnostic[1].code, 'ETIMEDOUT');
+  } finally {
+    sockets.forEach((socket) => socket.destroy());
+    await new Promise((resolve) => server.close(resolve));
+    environmentKeys.forEach((key) => {
+      if (previousEnvironment[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnvironment[key];
+    });
+    console.error = previousConsoleError;
   }
 });

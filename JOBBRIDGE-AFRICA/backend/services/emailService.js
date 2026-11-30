@@ -118,6 +118,33 @@ const digestText = (value, limit = 420) => {
   return `${excerpt.slice(0, boundary > limit * 0.6 ? boundary : limit).trim()}…`;
 };
 
+const getEmailDeliveryTimeoutMs = () => {
+  const configuredTimeout = Number(process.env.EMAIL_DELIVERY_TIMEOUT_MS);
+  return Number.isFinite(configuredTimeout) && configuredTimeout > 0
+    ? Math.min(configuredTimeout, 120000)
+    : 20000;
+};
+
+const logEmailDeliveryFailure = (provider, error) => {
+  const details = {
+    provider,
+    code: typeof error.code === 'string' ? error.code : error.name || 'EMAIL_DELIVERY_FAILED',
+    message: error.message,
+  };
+  if (error.command) details.command = error.command;
+  if (error.responseCode) details.responseCode = error.responseCode;
+  if (error.statusCode) details.statusCode = error.statusCode;
+  if (provider === 'smtp') {
+    const port = Number(process.env.EMAIL_PORT || 465);
+    details.host = process.env.EMAIL_HOST || 'smtp.zoho.com';
+    details.port = port;
+    details.secure = process.env.EMAIL_SECURE
+      ? process.env.EMAIL_SECURE === 'true'
+      : port === 465;
+  }
+  console.error('Email delivery failed', details);
+};
+
 const digestListingUrl = (job) => {
   const id = job._id || job.id;
   if (!id) throw new Error('Job digest entries must have an ID.');
@@ -229,11 +256,14 @@ export const sendSimilarJobsEmail = async (options) => sendJobDigestEmail({
 const createTransporter = () => {
   const emailFrom = getEmailFromAddress('smtp');
   const emailHost = process.env.EMAIL_HOST || 'smtp.zoho.com';
-  if (!emailHost || !emailFrom || !isEmailConfigured()) {
-    throw new Error('Email delivery is not configured (EMAIL_USER and EMAIL_PASS are required).');
+  const emailUser = process.env.EMAIL_USER?.trim();
+  const emailPass = process.env.EMAIL_PASS;
+  if (!emailHost || !emailFrom || !emailUser || !emailPass) {
+    throw new Error('SMTP delivery is not configured (EMAIL_USER and EMAIL_PASS are required).');
   }
 
   const port = Number(process.env.EMAIL_PORT || 465);
+  const timeoutMs = getEmailDeliveryTimeoutMs();
   return nodemailer.createTransport({
     host: emailHost,
     port,
@@ -241,40 +271,60 @@ const createTransporter = () => {
       ? process.env.EMAIL_SECURE === 'true'
       : port === 465,
     auth: {
-      user: process.env.EMAIL_USER || emailFrom.match(/<([^<>]+)>/)?.[1] || emailFrom,
-      pass: process.env.EMAIL_PASS,
+      user: emailUser,
+      pass: emailPass,
     },
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
+    connectionTimeout: Math.min(10000, timeoutMs),
+    greetingTimeout: Math.min(10000, timeoutMs),
+    socketTimeout: Math.min(15000, timeoutMs),
   });
+};
+
+const sendSmtpEmail = async (message) => {
+  let transporter;
+  try {
+    const from = getEmailFromAddress('smtp');
+    transporter = createTransporter();
+    return await transporter.sendMail({ ...message, from });
+  } catch (error) {
+    logEmailDeliveryFailure('smtp', error);
+    throw error;
+  } finally {
+    transporter?.close();
+  }
 };
 
 const sendTransactionalEmail = async (message) => {
   const usesResend = Boolean(process.env.RESEND_API_KEY?.trim());
-  const from = getEmailFromAddress(usesResend ? 'resend' : 'smtp');
   if (usesResend) {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ ...message, from }),
-    });
-    if (!response.ok) {
-      throw new Error(`Email delivery provider returned HTTP ${response.status}.`);
+    try {
+      const from = getEmailFromAddress('resend');
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ...message, from }),
+        signal: AbortSignal.timeout(getEmailDeliveryTimeoutMs()),
+      });
+      if (!response.ok) {
+        const error = new Error(`Email delivery provider returned HTTP ${response.status}.`);
+        error.code = 'RESEND_HTTP_ERROR';
+        error.statusCode = response.status;
+        throw error;
+      }
+      return await response.json();
+    } catch (error) {
+      logEmailDeliveryFailure('resend', error);
+      throw error;
     }
-    return response.json();
   }
-  const transporter = createTransporter();
-  return transporter.sendMail({ ...message, from });
+  return sendSmtpEmail(message);
 };
 
 export const sendEmployerApplicationNotification = async ({ recipient, job, applicant, application }) => {
   if (!recipient) throw new Error('Employer notification recipient is not configured.');
-  const transporter = createTransporter();
-  const emailFrom = getEmailFromAddress('smtp');
   const name = escapeHtml(applicant.name);
   const email = escapeHtml(applicant.email);
   const phone = escapeHtml(applicant.phone || 'Not provided');
@@ -316,8 +366,7 @@ export const sendEmployerApplicationNotification = async ({ recipient, job, appl
     }).join('')
     : '';
 
-  return transporter.sendMail({
-    from: emailFrom,
+  return sendSmtpEmail({
     to: recipient,
     subject: `New application: ${job.title} — ${applicant.name}`,
     text: [

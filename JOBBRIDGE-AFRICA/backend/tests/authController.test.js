@@ -16,6 +16,7 @@ import {
   deleteMyAccount,
   getResume,
   registerUser,
+  resendVerificationEmail,
   updateUserProfile,
 } from '../controllers/authController.js';
 
@@ -139,6 +140,133 @@ test('registerUser accepts required account fields without optional profile data
     User.findOne = originalFindOne;
     User.create = originalCreate;
     console.error = originalConsoleError;
+    environmentKeys.forEach((key) => {
+      if (originalEnvironment[key] === undefined) delete process.env[key];
+      else process.env[key] = originalEnvironment[key];
+    });
+  }
+});
+
+test('registerUser reports account creation when verification delivery times out', async () => {
+  const originalFindOne = User.findOne;
+  const originalCreate = User.create;
+  const originalFetch = globalThis.fetch;
+  const originalConsoleError = console.error;
+  const environmentKeys = [
+    'RESEND_API_KEY',
+    'RESEND_FROM',
+    'EMAIL_DELIVERY_TIMEOUT_MS',
+    'FRONTEND_URL',
+  ];
+  const originalEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
+  const loggedErrors = [];
+  User.findOne = async () => null;
+  User.create = async (document) => ({
+    _id: 'created-user',
+    name: document.name,
+    email: document.email,
+  });
+  process.env.RESEND_API_KEY = 'test-resend-key';
+  process.env.RESEND_FROM = 'verified@example.com';
+  process.env.EMAIL_DELIVERY_TIMEOUT_MS = '10';
+  process.env.FRONTEND_URL = 'https://jobbridgeafrica.com';
+  console.error = (...args) => loggedErrors.push(args);
+  globalThis.fetch = async (_url, { signal }) => new Promise((_, reject) => {
+    const rejectOnAbort = () => reject(signal.reason);
+    if (signal.aborted) rejectOnAbort();
+    else signal.addEventListener('abort', rejectOnAbort, { once: true });
+  });
+  const response = {
+    statusCode: null,
+    body: null,
+    status(statusCode) {
+      this.statusCode = statusCode;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  try {
+    await registerUser({
+      body: {
+        name: 'Candidate',
+        email: 'candidate@example.com',
+        password: 'secure-password',
+        role: 'job_seeker',
+        termsAccepted: true,
+        privacyAccepted: true,
+      },
+    }, response, (error) => { throw error; });
+
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.body.accountCreated, true);
+    assert.equal(response.body.verificationEmailSent, false);
+    assert.match(response.body.message, /account was created/i);
+    assert.equal(
+      loggedErrors.some(([message, details]) => message === 'Email delivery failed' && details.provider === 'resend'),
+      true,
+    );
+  } finally {
+    User.findOne = originalFindOne;
+    User.create = originalCreate;
+    globalThis.fetch = originalFetch;
+    console.error = originalConsoleError;
+    environmentKeys.forEach((key) => {
+      if (originalEnvironment[key] === undefined) delete process.env[key];
+      else process.env[key] = originalEnvironment[key];
+    });
+  }
+});
+
+test('resendVerificationEmail replaces an expired signup link and confirms delivery', async () => {
+  const originalFindOne = User.findOne;
+  const originalFetch = globalThis.fetch;
+  const environmentKeys = ['RESEND_API_KEY', 'RESEND_FROM', 'FRONTEND_URL'];
+  const originalEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
+  const user = {
+    _id: 'created-user',
+    name: 'Candidate',
+    email: 'candidate@example.com',
+    emailVerified: false,
+    emailVerificationToken: 'expired-token-hash',
+    emailVerificationExpires: new Date(Date.now() - 1000),
+    async save() {
+      return this;
+    },
+  };
+  let sentMessage;
+  User.findOne = () => ({ select: async () => user });
+  process.env.RESEND_API_KEY = 'test-resend-key';
+  process.env.RESEND_FROM = 'verified@example.com';
+  process.env.FRONTEND_URL = 'https://jobbridgeafrica.com';
+  globalThis.fetch = async (_url, options) => {
+    sentMessage = JSON.parse(options.body);
+    return { ok: true, json: async () => ({ id: 'verification-email' }) };
+  };
+  const response = {
+    body: null,
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  try {
+    await resendVerificationEmail({ body: { email: ' Candidate@Example.com ' } }, response, (error) => {
+      throw error;
+    });
+
+    assert.equal(response.body.status, 'sent');
+    assert.notEqual(user.emailVerificationToken, 'expired-token-hash');
+    assert.ok(user.emailVerificationExpires > new Date());
+    assert.equal(sentMessage.to, user.email);
+    assert.match(sentMessage.text, /https:\/\/jobbridgeafrica\.com\/verify-email\/[a-f0-9]{64}/);
+  } finally {
+    User.findOne = originalFindOne;
+    globalThis.fetch = originalFetch;
     environmentKeys.forEach((key) => {
       if (originalEnvironment[key] === undefined) delete process.env[key];
       else process.env[key] = originalEnvironment[key];

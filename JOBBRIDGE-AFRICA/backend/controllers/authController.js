@@ -11,6 +11,7 @@ import generateToken from '../utils/generateToken.js';
 import cloudinary from '../config/cloudinary.js';
 import {
   createPasswordResetUrl,
+  getFrontendBaseUrl,
   isEmailConfigured,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -156,7 +157,7 @@ export const registerUser = asyncHandler(async (req, res) => {
   });
 
   if (user) {
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+    const frontendUrl = getFrontendBaseUrl();
     const verificationUrl = new URL(`/verify-email/${verificationToken}`, frontendUrl).toString();
     try {
       await sendEmailVerification({
@@ -165,14 +166,19 @@ export const registerUser = asyncHandler(async (req, res) => {
         verificationUrl,
       });
     } catch (error) {
-      console.error('Email verification delivery failed:', error.message);
+      console.error(`Registration verification email failed for user ${user._id}:`, error.message);
       return res.status(503).json({
         message: 'Your account was created, but the verification email could not be sent. Request a new email when delivery is available.',
+        accountCreated: true,
+        verificationRequired: true,
+        verificationEmailSent: false,
       });
     }
     res.status(201).json({
       message: 'Account created. Check your email for a verification link to finish registration.',
+      accountCreated: true,
       verificationRequired: true,
+      verificationEmailSent: true,
     });
   } else {
     res.status(400);
@@ -223,7 +229,10 @@ export const verifyEmail = asyncHandler(async (req, res) => {
   await user.save();
   if (user.jobAlertPreferences?.enabled) {
     try {
-      await deliverJobDigestForUser(user._id, { forceWelcome: true });
+      const digestResult = await deliverJobDigestForUser(user._id, { forceWelcome: true });
+      if (!digestResult.sent) {
+        console.info(`Initial job digest skipped for user ${user._id}: ${digestResult.reason}.`);
+      }
     } catch (error) {
       console.error(`Initial job digest failed for user ${user._id}:`, error.message);
     }
@@ -250,19 +259,21 @@ export const resendVerificationEmail = asyncHandler(async (req, res) => {
     res.status(503);
     throw new Error('Email verification is temporarily unavailable. Please try again later.');
   }
+  const previousToken = user.emailVerificationToken;
+  const previousExpiration = user.emailVerificationExpires;
   const token = randomBytes(32).toString('hex');
   user.emailVerificationToken = createHash('sha256').update(token).digest('hex');
   user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
   await user.save();
-  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+  const frontendUrl = getFrontendBaseUrl();
   const verificationUrl = new URL(`/verify-email/${token}`, frontendUrl).toString();
   try {
     await sendEmailVerification({ recipient: user.email, name: user.name, verificationUrl });
   } catch (error) {
-    user.emailVerificationToken = undefined;
-    user.emailVerificationExpires = undefined;
+    user.emailVerificationToken = previousToken;
+    user.emailVerificationExpires = previousExpiration;
     await user.save();
-    console.error('Email verification resend failed:', error.message);
+    console.error(`Email verification resend failed for user ${user._id}:`, error.message);
     res.status(503);
     throw new Error('We could not deliver the verification email. Check the email service configuration or try again later.');
   }
@@ -503,7 +514,10 @@ export const updateUserProfile = asyncHandler(async (req, res) => {
     const updatedUser = await user.save();
     if (updatedUser.jobAlertPreferences?.enabled) {
       try {
-        await deliverJobDigestForUser(updatedUser._id, { forceWelcome: true });
+        const digestResult = await deliverJobDigestForUser(updatedUser._id, { forceWelcome: true });
+        if (!digestResult.sent) {
+          console.info(`Profile job digest skipped for user ${updatedUser._id}: ${digestResult.reason}.`);
+        }
       } catch (error) {
         console.error(`Profile job digest failed for user ${updatedUser._id}:`, error.message);
       }

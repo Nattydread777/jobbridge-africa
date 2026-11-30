@@ -126,7 +126,10 @@ export const submitApplication = asyncHandler(async (req, res) => {
     }
 
     try {
-      await sendSimilarJobsAfterApplication({ applicant, appliedJobId: job._id });
+      const similarJobsResult = await sendSimilarJobsAfterApplication({ applicant, appliedJobId: job._id });
+      if (!similarJobsResult.sent) {
+        console.info(`Similar-jobs email skipped for application ${application._id}: ${similarJobsResult.reason}.`);
+      }
     } catch (similarJobsError) {
       console.error(`Application ${application._id} saved, but similar-jobs email failed:`, similarJobsError.message);
     }

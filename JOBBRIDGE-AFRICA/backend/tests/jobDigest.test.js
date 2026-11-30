@@ -7,7 +7,9 @@ import User from '../models/userModel.js';
 import {
   alertJobSeekersOfNewJobs,
   createUnsubscribeToken,
+  getDigestSkipReason,
   isDigestDue,
+  runScheduledJobDigests,
   selectPersonalizedDigestJobs,
 } from '../services/jobDigestService.js';
 
@@ -140,6 +142,46 @@ test('new-job alert dispatch selects only verified opted-in job seekers', async 
     });
   } finally {
     User.find = previousFind;
+  }
+});
+
+test('scheduled digest diagnostics report unverified-email skips', async () => {
+  const previousFind = User.find;
+  const previousFindById = User.findById;
+  const previousConsoleInfo = console.info;
+  const messages = [];
+  const unverifiedUser = {
+    _id: 'unverified-candidate',
+    role: 'job_seeker',
+    emailVerified: false,
+    jobAlertPreferences: { enabled: true },
+  };
+  User.find = () => ({
+    select() {
+      return this;
+    },
+    sort: async () => [{ _id: unverifiedUser._id }],
+  });
+  User.findById = () => ({ select: async () => unverifiedUser });
+  console.info = (...args) => messages.push(args);
+
+  try {
+    assert.equal(getDigestSkipReason(unverifiedUser), 'email-unverified');
+    const result = await runScheduledJobDigests();
+    assert.deepEqual(result, {
+      checked: 1,
+      sent: 0,
+      failed: 0,
+      skipped: { 'email-unverified': 1 },
+    });
+    assert.equal(messages.some(([message, details]) => (
+      message === 'Scheduled job digest run completed'
+      && details.skipped['email-unverified'] === 1
+    )), true);
+  } finally {
+    User.find = previousFind;
+    User.findById = previousFindById;
+    console.info = previousConsoleInfo;
   }
 });
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import api from "../services/api";
 
-const ResendVerification = ({ initialEmail = "" }) => {
+const ResendVerification = ({ initialEmail = "", onSent }) => {
   const [email, setEmail] = useState(initialEmail);
   const [feedback, setFeedback] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -21,6 +21,7 @@ const ResendVerification = ({ initialEmail = "" }) => {
         type: "success",
         message: data?.message || `A verification link has been sent to ${trimmedEmail}. Check your inbox and spam folder.`,
       });
+      if (data?.status === "sent") onSent?.();
     } catch (error) {
       const message = error.response?.status === 429
         ? error.response?.data?.message || "Too many verification requests. Please wait before trying again."

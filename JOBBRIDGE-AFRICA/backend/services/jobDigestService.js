@@ -66,6 +66,15 @@ export const selectPersonalizedDigestJobs = (user, jobs) => rankJobsForUser(user
   .filter(({ score }) => score >= MIN_DIGEST_MATCH_SCORE)
   .slice(0, 20);
 
+export const getDigestSkipReason = (user) => {
+  if (!user) return 'user-not-found';
+  if (user.role !== 'job_seeker') return 'not-job-seeker';
+  if (user.emailVerified !== true) return 'email-unverified';
+  if (!user.jobAlertPreferences?.enabled) return 'alerts-disabled';
+  if (!isRecommendationProfileReady(user)) return 'profile-incomplete';
+  return null;
+};
+
 const recommendationJobsFor = async (user, jobIds) => {
   const filters = [buildEligibleActiveJobFilter(user.languages)];
   if (Array.isArray(jobIds)) filters.push({ _id: { $in: jobIds } });
@@ -174,16 +183,18 @@ const markDeliveryFailure = async (user, jobs, error) => {
 
 export const deliverJobDigestForUser = async (userId, { forceWelcome = false, jobIds } = {}) => {
   const user = await User.findById(userId).select(privateUserFields);
-  if (!user || user.role !== 'job_seeker' || user.emailVerified !== true
-    || !user.jobAlertPreferences?.enabled
-    || !isRecommendationProfileReady(user)) {
-    return { sent: false, reason: 'not-due-or-not-eligible' };
+  const skipReason = getDigestSkipReason(user);
+  if (skipReason) {
+    if (skipReason === 'email-unverified') {
+      console.info(`Job digest skipped for user ${userId}: email is not verified.`);
+    }
+    return { sent: false, reason: skipReason };
   }
 
   const now = new Date();
   const digestDue = isDigestDue(user.jobAlertPreferences, now, forceWelcome);
   if (!digestDue && !await hasDueDeliveryRetry(user._id, now)) {
-    return { sent: false, reason: 'not-due-or-not-eligible' };
+    return { sent: false, reason: 'not-due' };
   }
   const lockToken = randomUUID();
   const lockedUser = await claimDigestLock(user._id, lockToken, now);
@@ -274,16 +285,25 @@ export const alertJobSeekersOfNewJobs = async (jobIds) => {
 
   let sent = 0;
   let failed = 0;
+  const skipped = optedInUsers.length ? {} : { 'no-verified-opted-in-seekers': 1 };
   for (const user of optedInUsers) {
     try {
       const result = await deliverJobDigestForUser(user._id, { jobIds: newJobIds });
       if (result.sent) sent += 1;
       else if (result.reason === 'delivery-failed') failed += 1;
+      else skipped[result.reason] = (skipped[result.reason] || 0) + 1;
     } catch (error) {
       failed += 1;
       console.error(`New-job alert failed for user ${user._id}:`, error.message);
     }
   }
+  console.info('New-job alert dispatch completed', {
+    jobs: newJobIds.length,
+    checked: optedInUsers.length,
+    sent,
+    failed,
+    skipped,
+  });
   return { checked: optedInUsers.length, sent, failed };
 };
 
@@ -300,13 +320,27 @@ export const runScheduledJobDigests = async () => {
     })
       .select('_id')
       .sort({ 'jobAlertPreferences.lastDigestCheckAt': 1 });
+    let sent = 0;
+    let failed = 0;
+    const skipped = users.length ? {} : { 'no-verified-opted-in-seekers': 1 };
     for (const user of users) {
       try {
-        await deliverJobDigestForUser(user._id);
+        const result = await deliverJobDigestForUser(user._id);
+        if (result.sent) sent += 1;
+        else if (result.reason === 'delivery-failed') failed += 1;
+        else skipped[result.reason] = (skipped[result.reason] || 0) + 1;
       } catch (error) {
+        failed += 1;
         console.error(`Scheduled job digest failed for user ${user._id}:`, error.message);
       }
     }
+    console.info('Scheduled job digest run completed', {
+      checked: users.length,
+      sent,
+      failed,
+      skipped,
+    });
+    return { checked: users.length, sent, failed, skipped };
   } finally {
     schedulerRunning = false;
   }

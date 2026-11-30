@@ -12,5 +12,18 @@ test('similar-job email respects an explicit job-alert opt-out', async () => {
     appliedJobId: 'applied-job',
   });
 
-  assert.deepEqual(result, { sent: false, reason: 'not-subscribed-or-not-eligible' });
+  assert.deepEqual(result, { sent: false, reason: 'alerts-disabled' });
+});
+
+test('similar-job email reports an unverified applicant as an explicit skip reason', async () => {
+  const result = await sendSimilarJobsAfterApplication({
+    applicant: {
+      role: 'job_seeker',
+      emailVerified: false,
+      jobAlertPreferences: { enabled: true },
+    },
+    appliedJobId: 'applied-job',
+  });
+
+  assert.deepEqual(result, { sent: false, reason: 'email-unverified' });
 });

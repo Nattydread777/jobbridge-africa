@@ -13,7 +13,8 @@ const Register = () => {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [hasRegistered, setHasRegistered] = useState(false);
-  const [verificationSent, setVerificationSent] = useState(false);
+  const [registrationComplete, setRegistrationComplete] = useState(false);
+  const [verificationDeliveryFailed, setVerificationDeliveryFailed] = useState(false);
   const [registeredEmail, setRegisteredEmail] = useState("");
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
@@ -40,10 +41,11 @@ const Register = () => {
     setPrivacyAccepted(false);
   };
 
-  const completeRegistration = (emailAddress) => {
+  const completeRegistration = (emailAddress, emailSent = true) => {
     resetRegistrationDraft(emailAddress);
     setHasRegistered(true);
-    setVerificationSent(true);
+    setRegistrationComplete(true);
+    setVerificationDeliveryFailed(!emailSent);
   };
 
   const handleRegister = async (event) => {
@@ -52,7 +54,7 @@ const Register = () => {
     setSubmitting(true);
     try {
       const emailAddress = form.email.trim();
-      await register({
+      const { verificationEmailSent = true } = await register({
         name: form.name,
         email: form.email,
         password: form.password,
@@ -61,12 +63,14 @@ const Register = () => {
         termsAccepted,
         privacyAccepted,
       });
-      completeRegistration(emailAddress);
+      completeRegistration(emailAddress, verificationEmailSent);
     } catch (registrationError) {
       const message = registrationError.response?.data?.message || "We couldn't create your account. Check your connection and try again.";
-      setError(message);
-      if (registrationError.response?.status === 503 && message.toLowerCase().includes("account was created")) {
-        completeRegistration(form.email.trim());
+      if (registrationError.response?.data?.accountCreated === true) {
+        completeRegistration(form.email.trim(), false);
+        setError("");
+      } else {
+        setError(message);
       }
     } finally {
       setSubmitting(false);
@@ -91,11 +95,22 @@ const Register = () => {
           <p className="mt-2 text-slate-600">Start with your account details. You can complete your profile after verifying your email.</p>
         </div>
         {error && <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
-        {verificationSent && (
+        {registrationComplete && (
           <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-            <p className="font-semibold">Account created. Verify your email before signing in.</p>
-            <p className="mt-1">We sent a one-time verification link to {registeredEmail}. After verifying and signing in, choose Auto-fill from CV or Manual entry in your profile editor.</p>
-            <ResendVerification initialEmail={registeredEmail} />
+            <p className="font-semibold">
+              {verificationDeliveryFailed
+                ? "Your account was created, but the verification email could not be sent."
+                : "Account created. Verify your email before signing in."}
+            </p>
+            <p className="mt-1">
+              {verificationDeliveryFailed
+                ? `Use the form below to request a verification link for ${registeredEmail}.`
+                : `We sent a one-time verification link to ${registeredEmail}. After verifying and signing in, choose Auto-fill from CV or Manual entry in your profile editor.`}
+            </p>
+            <ResendVerification
+              initialEmail={registeredEmail}
+              onSent={() => setVerificationDeliveryFailed(false)}
+            />
           </div>
         )}
 
@@ -135,7 +150,7 @@ const Register = () => {
               <span>I acknowledge the <Link to="/privacy" className="font-semibold text-amber-700 underline">Privacy Policy</Link>.</span>
             </label>
           </div>
-          <button type="submit" disabled={submitting || verificationSent || !termsAccepted || !privacyAccepted} aria-busy={submitting} className="mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-5 py-3 font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-wait disabled:opacity-60 sm:col-span-2">
+          <button type="submit" disabled={submitting || registrationComplete || !termsAccepted || !privacyAccepted} aria-busy={submitting} className="mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-5 py-3 font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-wait disabled:opacity-60 sm:col-span-2">
             {submitting && <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950" aria-hidden="true" />}
             {submitting ? "Creating your account..." : "Create free account"}
           </button>
