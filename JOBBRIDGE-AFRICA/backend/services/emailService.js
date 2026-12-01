@@ -21,7 +21,7 @@ const validateWebUrl = (value, label) => {
   return url.toString();
 };
 
-const renderEmailTemplate = (content) => {
+export const renderEmailTemplate = (content) => {
   const siteUrl = validateWebUrl(getFrontendBaseUrl(), 'Frontend URL');
   const safeSiteUrl = escapeHtml(siteUrl);
   const safeLogoUrl = escapeHtml(new URL('/logo.png', siteUrl).toString());
@@ -32,17 +32,27 @@ const renderEmailTemplate = (content) => {
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f1f5f9" style="width:100%;margin:0 auto;background-color:#f1f5f9">
           <tr><td align="center" style="padding:24px 12px">
             <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;background-color:#ffffff">
-              <tr><td style="padding:22px 24px;border-bottom:1px solid #e2e8f0">
-                <a href="${safeSiteUrl}" style="display:inline-block;text-decoration:none">
-                  <img src="${safeLogoUrl}" alt="JobBridge Africa" width="220" style="display:block;width:220px;max-width:100%;height:auto;border:0">
-                </a>
+              <tr><td bgcolor="#0f172a" style="padding:18px 24px;border-bottom:3px solid #d97706;background-color:#0f172a">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">
+                  <tr>
+                    <td valign="middle" width="52" style="width:52px;padding-right:12px">
+                      <a href="${safeSiteUrl}" style="display:block;text-decoration:none">
+                        <img src="${safeLogoUrl}" alt="JobBridge Africa" width="40" height="40" style="display:block;width:40px;height:40px;border:0">
+                      </a>
+                    </td>
+                    <td valign="middle" style="font-family:Arial,Helvetica,sans-serif">
+                      <p style="margin:0;color:#ffffff;font-size:18px;line-height:1.2;font-weight:bold">JobBridge <span style="color:#facc15">Africa</span></p>
+                      <p style="margin:3px 0 0;color:#cbd5e1;font-size:12px;line-height:1.3">Connecting Africa's Talent</p>
+                    </td>
+                  </tr>
+                </table>
               </td></tr>
               <tr><td style="padding:24px;font-size:15px;line-height:1.6;color:#334155">
                 ${content}
               </td></tr>
               <tr><td style="padding:18px 24px;border-top:1px solid #e2e8f0;background-color:#f8fafc;font-size:13px;line-height:1.5;color:#64748b">
                 <p style="margin:0 0 6px">© ${new Date().getFullYear()} JobBridge Africa</p>
-                <p style="margin:0"><a href="${safeSiteUrl}" style="color:#92400e;text-decoration:underline">Visit JobBridge Africa</a> · <a href="mailto:info@jobbridgeafrica.com" style="color:#92400e;text-decoration:underline">Contact support</a></p>
+                <p style="margin:0"><a href="${safeSiteUrl}" style="color:#b45309;text-decoration:underline">Visit JobBridge Africa</a> · <a href="mailto:info@jobbridgeafrica.com" style="color:#b45309;text-decoration:underline">Contact support</a></p>
               </td></tr>
             </table>
           </td></tr>
@@ -252,14 +262,14 @@ export const sendJobDigestEmail = async ({
       ].join('\n'),
       html: `<article style="margin:0 0 16px;padding:20px;border:1px solid #e2e8f0;border-radius:10px;background-color:#ffffff">
         <p style="margin:0;color:#64748b;font-size:13px">${escapeHtml(posted)}</p>
-        <h2 style="margin:8px 0;font-size:20px;line-height:1.3"><a href="${safeUrl}" style="color:#92400e;text-decoration:none">${title}</a></h2>
+        <h2 style="margin:8px 0;color:#0f172a;font-size:20px;line-height:1.3"><a href="${safeUrl}" style="color:#0f172a;text-decoration:none">${title}</a></h2>
         <p style="margin:0 0 12px;color:#334155;font-weight:bold">${company}</p>
         <p style="margin:0 0 12px"><strong>Location:</strong> ${location} · ${mode}<br>
           <strong>Type:</strong> ${type} · <strong>Level:</strong> ${level}<br>
           <strong>Compensation:</strong> ${compensation}</p>
         <p style="margin:0 0 12px"><strong>Responsibilities / highlights:</strong> ${safeHighlights}</p>
         <p style="margin:0 0 16px"><strong>Skills / domain:</strong> ${htmlTags || escapeHtml(tagText)}</p>
-        <p style="margin:0"><a href="${safeUrl}" style="display:inline-block;padding:11px 16px;border-radius:8px;background-color:#b45309;color:#ffffff;text-decoration:none;font-weight:bold">View role &amp; apply</a></p>
+        <p style="margin:0"><a href="${safeUrl}" style="display:inline-block;padding:11px 16px;border-radius:8px;border-bottom:3px solid #d97706;background-color:#0f172a;color:#ffffff;text-decoration:none;font-weight:bold">View role &amp; apply</a></p>
       </article>`,
     };
   });
@@ -277,7 +287,7 @@ export const sendJobDigestEmail = async ({
     <p style="margin:0 0 20px">${safeContext}</p>
     ${entries.map((entry) => entry.html).join('')}
     <hr style="border:0;border-top:1px solid #e2e8f0;margin:24px 0">
-    <p style="margin:0;font-size:13px;color:#64748b">You received this because you opted in to personalized JobBridge Africa job alerts. <a href="${safeUnsubscribeUrl}" style="color:#92400e">Unsubscribe from email alerts</a>.</p>`);
+    <p style="margin:0;font-size:13px;color:#64748b">You received this because you opted in to personalized JobBridge Africa job alerts. <a href="${safeUnsubscribeUrl}" style="color:#b45309">Unsubscribe from email alerts</a>.</p>`);
 
   return sendTransactionalEmail({
     to: recipient,
@@ -437,12 +447,12 @@ export const sendEmployerApplicationNotification = async ({ recipient, job, appl
       <p><strong>Phone:</strong> ${phone}<br><strong>Country:</strong> ${country}</p>
       <p><strong>Summary:</strong> ${summary}</p>
       <p><strong>Skills:</strong> ${skills}</p>
-      <h3>Education</h3><p>${education.replace(/\n/g, '<br>')}</p>
-      <h3>Experience</h3><p>${experience.replace(/\n/g, '<br>')}</p>
-      <p><strong>Resume:</strong> ${resumeUrl ? `<a href="${resumeUrl}">View candidate resume</a>` : tailoredSections ? 'A job-specific tailored CV is available in the employer dashboard.' : 'Not provided'}</p>
-      ${tailoredSummary ? `<h3>Tailored CV summary</h3><p>${tailoredSummary}</p>` : ''}
-      ${tailoredExperience ? `<h3>Tailored CV experience</h3>${tailoredExperience}` : ''}
-      <h3>Cover letter</h3><p>${coverLetter.replace(/\n/g, '<br>')}</p>`),
+      <h3 style="color:#0f172a">Education</h3><p>${education.replace(/\n/g, '<br>')}</p>
+      <h3 style="color:#0f172a">Experience</h3><p>${experience.replace(/\n/g, '<br>')}</p>
+      <p><strong>Resume:</strong> ${resumeUrl ? `<a href="${resumeUrl}" style="color:#b45309">View candidate resume</a>` : tailoredSections ? 'A job-specific tailored CV is available in the employer dashboard.' : 'Not provided'}</p>
+      ${tailoredSummary ? `<h3 style="color:#0f172a">Tailored CV summary</h3><p>${tailoredSummary}</p>` : ''}
+      ${tailoredExperience ? `<h3 style="color:#0f172a">Tailored CV experience</h3>${tailoredExperience}` : ''}
+      <h3 style="color:#0f172a">Cover letter</h3><p>${coverLetter.replace(/\n/g, '<br>')}</p>`),
   });
 };
 
@@ -467,7 +477,7 @@ export const sendPasswordResetEmail = async ({ recipient, name, resetUrl }) => {
     html: renderEmailTemplate(`<h1 style="margin:0 0 16px;color:#0f172a;font-size:22px">Reset your password</h1>
       <p>Hello ${safeName},</p>
       <p>We received a request to reset the password for your JobBridge Africa account.</p>
-      <p style="margin:24px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background-color:#b45309;color:#ffffff;text-decoration:none;font-weight:bold">Choose a new password</a></p>
+      <p style="margin:24px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;border-bottom:3px solid #d97706;background-color:#0f172a;color:#ffffff;text-decoration:none;font-weight:bold">Choose a new password</a></p>
       <p style="margin:0;color:#64748b;font-size:14px">This link expires in 60 minutes and can only be used once. If you did not request this, you can ignore this email.</p>`),
   });
 };
@@ -493,7 +503,7 @@ export const sendEmailVerification = async ({ recipient, name, verificationUrl }
     html: renderEmailTemplate(`<h1 style="margin:0 0 16px;color:#0f172a;font-size:22px">Verify your email</h1>
       <p>Hello ${safeName},</p>
       <p>Confirm your email address to activate your JobBridge Africa account.</p>
-      <p style="margin:24px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background-color:#b45309;color:#ffffff;text-decoration:none;font-weight:bold">Verify your email</a></p>
+      <p style="margin:24px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;border-bottom:3px solid #d97706;background-color:#0f172a;color:#ffffff;text-decoration:none;font-weight:bold">Verify your email</a></p>
       <p style="margin:0;color:#64748b;font-size:14px">This link expires in 24 hours. If you did not create an account, you can ignore this email.</p>`),
   });
 };

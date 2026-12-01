@@ -67,6 +67,16 @@ test('sends contact notification and auto-reply through Resend when configured',
     assert.equal(autoReply.from, '"JobBridge Africa" <verified@example.com>');
     assert.deepEqual(autoReply.to, ['candidate@example.com']);
     assert.equal(autoReply.reply_to, 'info@jobbridgeafrica.com');
+    for (const message of [adminMail, autoReply]) {
+      assert.match(message.html, /bgcolor="#0f172a"/);
+      assert.match(message.html, /border-bottom:3px solid #d97706/);
+      assert.match(message.html, /width="40" height="40"/);
+      assert.match(message.html, /JobBridge <span style="color:#facc15">Africa<\/span>/);
+      assert.match(message.html, /Connecting Africa's Talent/);
+      assert.doesNotMatch(message.html, /#16a34a|#15803d/);
+    }
+    assert.match(autoReply.html, /color:#0f172a/);
+    assert.match(autoReply.html, /background-color:#0f172a;color:#ffffff/);
   } finally {
     globalThis.fetch = previousFetch;
     if (previousApiKey === undefined) delete process.env.RESEND_API_KEY;

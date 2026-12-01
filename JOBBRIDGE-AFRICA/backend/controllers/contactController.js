@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer';
 import asyncHandler from 'express-async-handler';
-import { getEmailFromAddress } from '../services/emailService.js';
+import { getEmailFromAddress, renderEmailTemplate } from '../services/emailService.js';
 
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;',
@@ -106,24 +106,21 @@ const sendContactEmail = asyncHandler(async (req, res) => {
     to: adminEmail,
     subject: `JobBridge Contact: ${subject}`,
     replyTo: email.trim(),
-    html: `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h2 style="color: #16a34a;">New Contact Form Submission</h2>
-        <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
+    html: renderEmailTemplate(`
+        <h1 style="margin:0 0 16px;color:#0f172a;font-size:22px">New Contact Form Submission</h1>
+        <div style="background-color:#f8fafc;padding:20px;border-radius:8px;margin:20px 0">
           <p><strong>From:</strong> ${safeName}</p>
           <p><strong>Email:</strong> ${safeEmail}</p>
           <p><strong>Subject:</strong> ${safeSubject}</p>
         </div>
-        <div style="background-color: #ffffff; padding: 20px; border: 1px solid #e5e7eb; border-radius: 8px;">
-          <h3 style="color:#374151; margin-top:0;">Message:</h3>
-          <p style="color:#4b5563; line-height:1.6;">${safeMessage}</p>
+        <div style="background-color:#ffffff;padding:20px;border:1px solid #e2e8f0;border-radius:8px">
+          <h2 style="color:#0f172a;margin-top:0">Message:</h2>
+          <p style="color:#334155;line-height:1.6">${safeMessage}</p>
         </div>
-        <div style="margin-top: 20px; padding: 15px; background-color: #ecfdf5; border-left: 4px solid #16a34a; border-radius: 4px;">
-          <p style="margin: 0; color: #065f46; font-size: 14px;">📧 <strong>Reply to:</strong> <a href="mailto:${safeEmail}" style="color:#16a34a;">${safeEmail}</a></p>
+        <div style="margin-top:20px;padding:15px;background-color:#fffbeb;border-left:4px solid #d97706;border-radius:4px">
+          <p style="margin:0;color:#334155;font-size:14px"><strong>Reply to:</strong> <a href="mailto:${safeEmail}" style="color:#b45309">${safeEmail}</a></p>
         </div>
-        <p style="color: #9ca3af; font-size: 12px; margin-top: 30px;">This email was sent from the JobBridge Africa contact form.</p>
-      </div>
-    `,
+        <p style="color:#64748b;font-size:12px;margin-top:30px">This email was sent from the JobBridge Africa contact form.</p>`),
   };
 
   const autoReplyOptions = {
@@ -131,31 +128,24 @@ const sendContactEmail = asyncHandler(async (req, res) => {
     to: email.trim(),
     subject: 'We received your message - JobBridge Africa',
     replyTo: 'info@jobbridgeafrica.com',
-    html: `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <div style="background: linear-gradient(to right, #16a34a, #15803d); padding: 30px; border-radius: 8px 8px 0 0;">
-          <h1 style="color: white; margin: 0; font-size: 24px;">JobBridge Africa</h1>
-        </div>
-        <div style="background-color: #ffffff; padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 8px 8px;">
-          <h2 style="color: #16a34a; margin-top: 0;">Thank you for contacting us!</h2>
-          <p style="color: #4b5563; line-height: 1.6;">Hi ${safeName},</p>
-          <p style="color: #4b5563; line-height: 1.6;">We've received your message and our team will get back to you within 24-48 hours.</p>
-          <div style="background-color: #f9fafb; padding: 20px; border-radius: 8px; margin: 20px 0;">
-            <p style="margin: 0; color: #6b7280; font-size: 14px;"><strong>Your message:</strong></p>
-            <p style="color: #4b5563; margin-top: 10px;">${escapeHtml(message.trim().substring(0, 200))}${message.length > 200 ? '...' : ''}</p>
+    html: renderEmailTemplate(`
+          <h1 style="margin:0 0 16px;color:#0f172a;font-size:22px">Thank you for contacting us!</h1>
+          <p style="color:#334155;line-height:1.6">Hi ${safeName},</p>
+          <p style="color:#334155;line-height:1.6">We've received your message and our team will get back to you within 24-48 hours.</p>
+          <div style="background-color:#f8fafc;padding:20px;border-radius:8px;margin:20px 0">
+            <p style="margin:0;color:#64748b;font-size:14px"><strong>Your message:</strong></p>
+            <p style="color:#334155;margin-top:10px">${escapeHtml(message.trim().substring(0, 200))}${message.length > 200 ? '...' : ''}</p>
           </div>
-          <div style="margin: 30px 0;">
-            <a href="https://jobbridgeafrica.com/jobs" style="background-color: #16a34a; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: 600;">Browse Jobs</a>
+          <div style="margin:30px 0">
+            <a href="https://jobbridgeafrica.com/jobs" style="background-color:#0f172a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:6px;border-bottom:3px solid #d97706;display:inline-block;font-weight:bold">Browse Jobs</a>
           </div>
-          <div style="border-top: 1px solid #e5e7eb; margin-top: 30px; padding-top: 20px;">
-            <p style="color: #6b7280; font-size: 14px; margin: 0;">
-              <strong>JobBridge Africa</strong><br>📧 info@jobbridgeafrica.com<br>📞 +234 807 320 8945
+          <div style="border-top:1px solid #e2e8f0;margin-top:30px;padding-top:20px">
+            <p style="color:#334155;font-size:14px;margin:0">
+              <strong>JobBridge Africa</strong><br>info@jobbridgeafrica.com<br>+234 807 320 8945
             </p>
-            <p style="color: #9ca3af; font-size: 12px; margin-top: 15px;">Supporting UN SDG 8: Decent Work and Economic Growth</p>
+            <p style="color:#64748b;font-size:12px;margin-top:15px">Supporting UN SDG 8: Decent Work and Economic Growth</p>
           </div>
-        </div>
-      </div>
-    `,
+        `),
   };
 
   // Prefer Resend REST API first; keep SMTP as a fallback.
