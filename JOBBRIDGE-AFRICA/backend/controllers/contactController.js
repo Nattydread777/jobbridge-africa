@@ -137,7 +137,7 @@ const sendContactEmail = asyncHandler(async (req, res) => {
             <p style="color:#334155;margin-top:10px">${escapeHtml(message.trim().substring(0, 200))}${message.length > 200 ? '...' : ''}</p>
           </div>
           <div style="margin:30px 0">
-            <a href="https://jobbridgeafrica.com/jobs" style="background-color:#0f172a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:6px;border-bottom:3px solid #d97706;display:inline-block;font-weight:bold">Browse Jobs</a>
+            <a href="https://jobbridgeafrica.com/jobs" style="background-color:#d97706;color:#ffffff;font-weight:700;padding:12px 24px;text-decoration:none;border-radius:6px;display:inline-block">Browse Jobs</a>
           </div>
           <div style="border-top:1px solid #e2e8f0;margin-top:30px;padding-top:20px">
             <p style="color:#334155;font-size:14px;margin:0">

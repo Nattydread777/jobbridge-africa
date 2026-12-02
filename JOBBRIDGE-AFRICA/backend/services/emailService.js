@@ -37,7 +37,9 @@ export const renderEmailTemplate = (content) => {
                   <tr>
                     <td valign="middle" width="52" style="width:52px;padding-right:12px">
                       <a href="${safeSiteUrl}" style="display:block;text-decoration:none">
-                        <img src="${safeLogoUrl}" alt="JobBridge Africa" width="40" height="40" style="display:block;width:40px;height:40px;border:0">
+                        <span style="display:inline-block;background-color:#ffffff;border-radius:8px;padding:4px;line-height:0">
+                          <img src="${safeLogoUrl}" alt="JobBridge Africa" width="40" height="40" style="display:block;width:40px;height:40px;border:0">
+                        </span>
                       </a>
                     </td>
                     <td valign="middle" style="font-family:Arial,Helvetica,sans-serif">
@@ -269,7 +271,7 @@ export const sendJobDigestEmail = async ({
           <strong>Compensation:</strong> ${compensation}</p>
         <p style="margin:0 0 12px"><strong>Responsibilities / highlights:</strong> ${safeHighlights}</p>
         <p style="margin:0 0 16px"><strong>Skills / domain:</strong> ${htmlTags || escapeHtml(tagText)}</p>
-        <p style="margin:0"><a href="${safeUrl}" style="display:inline-block;padding:11px 16px;border-radius:8px;border-bottom:3px solid #d97706;background-color:#0f172a;color:#ffffff;text-decoration:none;font-weight:bold">View role &amp; apply</a></p>
+        <p style="margin:0"><a href="${safeUrl}" style="display:inline-block;padding:11px 16px;border-radius:8px;background-color:#d97706;color:#ffffff;text-decoration:none;font-weight:700">View role &amp; apply</a></p>
       </article>`,
     };
   });
@@ -477,7 +479,7 @@ export const sendPasswordResetEmail = async ({ recipient, name, resetUrl }) => {
     html: renderEmailTemplate(`<h1 style="margin:0 0 16px;color:#0f172a;font-size:22px">Reset your password</h1>
       <p>Hello ${safeName},</p>
       <p>We received a request to reset the password for your JobBridge Africa account.</p>
-      <p style="margin:24px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;border-bottom:3px solid #d97706;background-color:#0f172a;color:#ffffff;text-decoration:none;font-weight:bold">Choose a new password</a></p>
+      <p style="margin:24px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background-color:#d97706;color:#ffffff;text-decoration:none;font-weight:700">Choose a new password</a></p>
       <p style="margin:0;color:#64748b;font-size:14px">This link expires in 60 minutes and can only be used once. If you did not request this, you can ignore this email.</p>`),
   });
 };
@@ -503,7 +505,7 @@ export const sendEmailVerification = async ({ recipient, name, verificationUrl }
     html: renderEmailTemplate(`<h1 style="margin:0 0 16px;color:#0f172a;font-size:22px">Verify your email</h1>
       <p>Hello ${safeName},</p>
       <p>Confirm your email address to activate your JobBridge Africa account.</p>
-      <p style="margin:24px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;border-bottom:3px solid #d97706;background-color:#0f172a;color:#ffffff;text-decoration:none;font-weight:bold">Verify your email</a></p>
+      <p style="margin:24px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background-color:#d97706;color:#ffffff;text-decoration:none;font-weight:700">Verify your email</a></p>
       <p style="margin:0;color:#64748b;font-size:14px">This link expires in 24 hours. If you did not create an account, you can ignore this email.</p>`),
   });
 };

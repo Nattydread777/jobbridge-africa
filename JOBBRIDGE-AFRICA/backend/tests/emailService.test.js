@@ -14,6 +14,7 @@ import {
 
 const assertBrandedEmailTemplate = (html) => {
   assert.match(html, /bgcolor="#0f172a" style="padding:18px 24px;border-bottom:3px solid #d97706;background-color:#0f172a"/);
+  assert.match(html, /background-color:#ffffff;border-radius:8px;padding:4px/);
   assert.match(html, /src="https:\/\/jobbridgeafrica\.com\/logo\.png" alt="JobBridge Africa" width="40" height="40"/);
   assert.match(html, /JobBridge <span style="color:#facc15">Africa<\/span>/);
   assert.match(html, /Connecting Africa's Talent/);
@@ -170,7 +171,7 @@ test('job digest email includes structured role details and a confirmed unsubscr
     assert.match(messages[0].html, /background-color:#f1f5f9/);
     assertBrandedEmailTemplate(messages[0].html);
     assert.match(messages[0].html, /<h1 style="[^"]*color:#0f172a/);
-    assert.match(messages[0].html, /background-color:#0f172a;color:#ffffff/);
+    assert.match(messages[0].html, /background-color:#d97706;color:#ffffff;text-decoration:none;font-weight:700/);
     assert.match(messages[0].html, /View role &amp; apply/);
     assert.match(messages[0].html, /&lt;Operations Manager&gt;/);
     assert.match(messages[0].html, /https:\/\/jobbridgeafrica\.com\/jobs\/job-123/);

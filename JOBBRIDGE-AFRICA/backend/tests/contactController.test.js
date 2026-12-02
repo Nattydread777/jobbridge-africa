@@ -71,12 +71,13 @@ test('sends contact notification and auto-reply through Resend when configured',
       assert.match(message.html, /bgcolor="#0f172a"/);
       assert.match(message.html, /border-bottom:3px solid #d97706/);
       assert.match(message.html, /width="40" height="40"/);
+      assert.match(message.html, /background-color:#ffffff;border-radius:8px;padding:4px/);
       assert.match(message.html, /JobBridge <span style="color:#facc15">Africa<\/span>/);
       assert.match(message.html, /Connecting Africa's Talent/);
       assert.doesNotMatch(message.html, /#16a34a|#15803d/);
     }
     assert.match(autoReply.html, /color:#0f172a/);
-    assert.match(autoReply.html, /background-color:#0f172a;color:#ffffff/);
+    assert.match(autoReply.html, /background-color:#d97706;color:#ffffff;font-weight:700/);
   } finally {
     globalThis.fetch = previousFetch;
     if (previousApiKey === undefined) delete process.env.RESEND_API_KEY;
