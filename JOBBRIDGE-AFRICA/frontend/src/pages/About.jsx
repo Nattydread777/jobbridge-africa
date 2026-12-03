@@ -164,7 +164,7 @@ const About = () => {
                 <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-3xl" aria-hidden="true">🤝</div>
                 <h4 className="text-lg font-bold text-charcoal">Royal Merchant MPCS</h4>
                 <p className="mt-2 text-sm leading-relaxed text-slate-700">
-                  A cooperative partner supporting pathways to micro-loans and short-course upskilling. Eligibility, availability, and terms are set by the partner.
+                  An education-financing partnership in research and model design. SNPL is not active; planned sponsorship tracks include practical employment-focused programs and high-demand Master’s degrees.
                 </p>
               </article>
             </div>
@@ -176,7 +176,7 @@ const About = () => {
           <p className="mt-3 leading-relaxed text-slate-700">JobBridge Africa is the name of this employment platform. A separate legal entity name, business registration number, and registered street address for JobBridge Africa have not been provided for publication; contact us at <a className="font-semibold text-terracotta underline" href="mailto:info@jobbridgeafrica.com">info@jobbridgeafrica.com</a> for organizational enquiries.</p>
           <div className="mt-5 rounded-2xl bg-amber-50 p-5">
             <h3 className="font-bold text-slate-900">Cooperative partner registration</h3>
-            <p className="mt-2 text-sm leading-relaxed text-slate-700">Royal Merchant Multipurpose Cooperative Society Ltd Ughelli reports registration with Delta State Trade and Commerce, Asaba, on 9 January 2023. A registration number and street address were not supplied. See the <a href="/royal-merchant" className="font-semibold text-terracotta underline">cooperative study-support page</a> for partner disclosures and terms.</p>
+            <p className="mt-2 text-sm leading-relaxed text-slate-700">Royal Merchant Multi-Purpose Co-operative Society Limited, Ughelli, registration number 45722, was registered on January 9, 2023, in Asaba under Section 5(1) of the Nigeria Co-operative Societies Act, Cap. N98, LFN 2004. Its meeting hub is Kodenese Ltd ICT Academy, 154 Isoko Road by NNPC Roundabout, Ughelli, Delta State, Nigeria. SNPL remains in research and model design and is not currently active. See the <a href="/royal-merchant" className="font-semibold text-terracotta underline">cooperative partnership page</a> for details.</p>
           </div>
         </section>
 

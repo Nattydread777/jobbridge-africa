@@ -268,7 +268,7 @@ const Header = () => {
               AI CV Tool
             </NavLink>
             <NavLink to="/royal-merchant" onClick={() => setMobileMenuOpen(false)} className={({ isActive }) => `block rounded px-4 py-2 text-white transition hover:bg-white/10 hover:text-amber-200 ${isActive ? "bg-white/15 font-semibold text-amber-300" : ""}`}>
-              Royal Merchant study support
+              Royal Merchant SNPL · Coming Soon
             </NavLink>
             <NavLink
               to="/employers"

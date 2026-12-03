@@ -7,7 +7,7 @@ const pages = {
   "/sdg-impact": ["Our SDG 8 Impact | JobBridge Africa", "Learn how JobBridge Africa supports access to decent work and economic opportunity."],
   "/mission": ["Our SDG 8 Impact | JobBridge Africa", "Learn how JobBridge Africa supports access to decent work and economic opportunity."],
   "/ai-cv-tool": ["CV Refinisher | JobBridge Africa", "Review your CV against a job description with a privacy-conscious keyword tool."],
-  "/royal-merchant": ["Royal Merchant Cooperative Study Support | JobBridge Africa", "Explore Royal Merchant MPCS cooperative membership and training-support information."],
+  "/royal-merchant": ["Royal Merchant SNPL Research | JobBridge Africa", "Learn about Royal Merchant Co-operative Society registration and the planned Study Now, Pay Later model, currently in research and design."],
   "/employers": ["Hire African Talent | JobBridge Africa", "Post opportunities and connect with job seekers across African markets."],
   "/about": ["About JobBridge Africa", "Our story, team, partners, and commitment to decent work across Africa."],
   "/contact": ["Contact JobBridge Africa", "Get support from JobBridge Africa by email, phone, or contact form."],

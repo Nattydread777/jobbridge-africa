@@ -473,19 +473,22 @@ const Home = () => {
             Open CV Refinisher
           </Link>
         </article>
-        <article className="rounded-3xl bg-amber-100 p-8 text-charcoal shadow-lg">
-          <p className="text-sm font-bold uppercase tracking-[0.16em] text-terracotta">
-            Cooperative training support
+        <article className="rounded-3xl bg-[#0f172a] p-8 text-white shadow-lg">
+          <p className="text-sm font-bold uppercase tracking-[0.16em] text-[#facc15]">
+            Royal Merchant partnership
           </p>
-          <h2 className="mt-3 text-3xl font-black">Royal Merchant MPCS</h2>
-          <p className="mt-3 leading-relaxed text-stone-700">
-            Learn about cooperative membership and training support for approved skills programs, including eligibility and repayment details.
+          <h2 className="mt-3 text-3xl font-black">Study Now, Pay Later</h2>
+          <p className="mt-4 inline-flex rounded-full bg-[#eab308] px-3 py-1 text-sm font-extrabold text-[#0f172a]">
+            Coming Soon — Research &amp; Model Design Phase
+          </p>
+          <p className="mt-3 leading-relaxed text-slate-200">
+            SNPL financing is not active. Learn about the cooperative partnership, planned sponsorship tracks, and responsible design work.
           </p>
           <Link
             to="/royal-merchant"
-            className="mt-6 inline-flex rounded-xl bg-terracotta px-5 py-3 font-bold text-white hover:bg-terracotta-dark"
+            className="mt-6 inline-flex rounded-xl bg-[#d97706] px-5 py-3 font-bold text-white hover:bg-[#b45309]"
           >
-            Explore study support
+            Explore the partnership
           </Link>
         </article>
       </section>
