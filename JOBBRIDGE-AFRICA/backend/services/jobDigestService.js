@@ -14,6 +14,9 @@ import { buildEligibleActiveJobFilter } from '../utils/jobFilters.js';
 const DIGEST_INTERVAL_MS = 15 * 60 * 1000;
 const LOCK_DURATION_MS = 10 * 60 * 1000;
 const MIN_DIGEST_MATCH_SCORE = 0.6;
+const MIN_TARGET_ROLE_MATCH_SCORE = 0.6;
+const MAX_DIGEST_CANDIDATES = 500;
+const MAX_DIGEST_JOBS_PER_EMAIL = 20;
 const frequencyIntervals = {
   daily: 24 * 60 * 60 * 1000,
   weekly: 7 * 24 * 60 * 60 * 1000,
@@ -62,9 +65,38 @@ export const createUnsubscribeToken = (user) => {
   );
 };
 
-export const selectPersonalizedDigestJobs = (user, jobs) => rankJobsForUser(user, jobs)
-  .filter(({ score }) => score >= MIN_DIGEST_MATCH_SCORE)
-  .slice(0, 20);
+export const selectPersonalizedDigestJobs = (user, jobs) => {
+  const matches = rankJobsForUser(user, jobs)
+    .filter(({ score, fit_context: fitContext }) => (
+      score >= MIN_DIGEST_MATCH_SCORE
+      || fitContext.target_role.score >= MIN_TARGET_ROLE_MATCH_SCORE
+    ));
+  const targetRoles = user.workPreferences?.targetRoles || [];
+  if (!targetRoles.length) return matches;
+
+  const prioritized = [];
+  const selectedMatches = new Set();
+  const coveredRoles = new Set();
+  for (const targetRole of targetRoles) {
+    const roleKey = String(targetRole).trim().toLowerCase();
+    if (!roleKey || coveredRoles.has(roleKey)) continue;
+    const candidate = matches.find((candidateMatch) => (
+      !selectedMatches.has(candidateMatch)
+      && candidateMatch.fit_context.target_role.matches.some((match) => (
+        match.role === targetRole && match.score >= MIN_TARGET_ROLE_MATCH_SCORE
+      ))
+    ));
+    if (!candidate) continue;
+
+    prioritized.push(candidate);
+    selectedMatches.add(candidate);
+    candidate.fit_context.target_role.matches
+      .filter(({ score }) => score >= MIN_TARGET_ROLE_MATCH_SCORE)
+      .forEach(({ role }) => coveredRoles.add(String(role).trim().toLowerCase()));
+  }
+
+  return [...prioritized, ...matches.filter((match) => !selectedMatches.has(match))];
+};
 
 export const getDigestSkipReason = (user) => {
   if (!user) return 'user-not-found';
@@ -80,7 +112,9 @@ const recommendationJobsFor = async (user, jobIds) => {
   if (Array.isArray(jobIds)) filters.push({ _id: { $in: jobIds } });
   const jobs = await Job.find({
     $and: filters,
-  }).sort({ lastSeenAt: -1, createdAt: -1 }).limit(Array.isArray(jobIds) ? jobIds.length : 200);
+  }).sort({ lastSeenAt: -1, createdAt: -1 }).limit(
+    Array.isArray(jobIds) ? Math.min(jobIds.length, MAX_DIGEST_CANDIDATES) : MAX_DIGEST_CANDIDATES,
+  );
   return selectPersonalizedDigestJobs(user, jobs);
 };
 
@@ -133,7 +167,7 @@ const loadEligibleDigestJobs = async (user, matches, now) => {
       return false;
     }
     return !delivery.nextAttemptAt || delivery.nextAttemptAt <= now;
-  }).slice(0, 5);
+  }).slice(0, MAX_DIGEST_JOBS_PER_EMAIL);
 };
 
 const reserveDeliveries = async (user, jobs) => {

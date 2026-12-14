@@ -13,11 +13,14 @@ const readPreferences = () => {
 };
 
 const CookieConsentBanner = () => {
-  const [preferences, setPreferences] = useState(null);
+  const [preferences, setPreferences] = useState(() => (
+    typeof window === "undefined" ? null : readPreferences()
+  ));
   const [showPreferences, setShowPreferences] = useState(false);
+  const [isReady, setIsReady] = useState(false);
 
   useEffect(() => {
-    setPreferences(readPreferences());
+    setIsReady(true);
     const openPreferences = () => {
       setPreferences(readPreferences() || defaultPreferences);
       setShowPreferences(true);
@@ -38,7 +41,7 @@ const CookieConsentBanner = () => {
     }
   };
 
-  if (preferences && !showPreferences) return null;
+  if (!isReady || (preferences && !showPreferences)) return null;
   const selectedPreferences = preferences || defaultPreferences;
 
   return (

@@ -40,6 +40,7 @@ const GENERIC_ROLE_WORDS = new Set([
   'manager',
   'management',
   'officer',
+  'office',
   'of',
   'principal',
   'professional',
@@ -79,13 +80,60 @@ const salaryScore = (job) => {
 
 const normalizeWords = (value) => String(value || '')
   .toLowerCase()
+  .replace(/\bp\s*\.?\s*m\.?\b/g, ' pm ')
   .replace(/[^a-z0-9\s]/g, ' ')
   .trim()
   .split(/\s+/)
   .filter(Boolean);
 
-const roleWords = (value) => normalizeWords(value)
-  .filter((word) => !GENERIC_ROLE_WORDS.has(word));
+const ROLE_PHRASE_ALIASES = new Map([
+  ['accountant', 'accounting'],
+  ['accountants', 'accounting'],
+  ['accountancy', 'accounting'],
+  ['admin', 'administration'],
+  ['administrative', 'administration'],
+  ['administrator', 'administration'],
+  ['admin officer', 'office administration'],
+  ['administrative assistant', 'office administration'],
+  ['office administrator', 'office administration'],
+  ['data analyst', 'data analytics'],
+  ['data analysts', 'data analytics'],
+  ['data analysis', 'data analytics'],
+  ['business analyst', 'business analytics'],
+  ['business analysts', 'business analytics'],
+  ['business analysis', 'business analytics'],
+  ['project manager', 'project management'],
+  ['project management', 'project management'],
+  ['pm', 'project management'],
+  ['technical pm', 'technical project management'],
+  ['technical project manager', 'technical project management'],
+  ['technical project management', 'technical project management'],
+]);
+
+const roleAliasEntries = [...ROLE_PHRASE_ALIASES]
+  .map(([alias, canonical]) => ({
+    alias: alias.split(' '),
+    canonical: canonical.split(' '),
+  }))
+  .sort((left, right) => right.alias.length - left.alias.length);
+
+const roleWords = (value) => {
+  const words = normalizeWords(value);
+  const canonicalWords = [];
+  for (let index = 0; index < words.length;) {
+    const alias = roleAliasEntries.find(({ alias }) => (
+      alias.every((word, offset) => words[index + offset] === word)
+    ));
+    if (alias) {
+      canonicalWords.push(...alias.canonical);
+      index += alias.alias.length;
+    } else {
+      canonicalWords.push(words[index]);
+      index += 1;
+    }
+  }
+  return [...new Set(canonicalWords)].filter((word) => !GENERIC_ROLE_WORDS.has(word));
+};
 
 const roleSimilarity = (profileRole, jobRole) => {
   const profileWords = roleWords(profileRole);
@@ -95,11 +143,6 @@ const roleSimilarity = (profileRole, jobRole) => {
   const sharedWords = profileWords.filter((word) => jobWordSet.has(word)).length;
   if (!sharedWords) return 0;
   return Number((sharedWords / Math.max(profileWords.length, jobWords.length)).toFixed(3));
-};
-
-const roleFitScore = (targetRoles, jobRoleText) => {
-  if (!targetRoles.length) return null;
-  return Math.max(...targetRoles.map((role) => roleSimilarity(role, jobRoleText)));
 };
 
 const uniqueSkillPhrases = (text) => [...new Set(extractSkillPhrases(text))];
@@ -187,7 +230,13 @@ export const rankJobsForUser = (user, jobs) => {
       const skillScore = requiredSkills.length
         ? matchedSkills.length / requiredSkills.length
         : (profileSkills.length ? 0.25 : 0);
-      const targetRoleScore = roleFitScore(targetRoles, jobRoleText);
+      const targetRoleMatches = targetRoles.map((role) => ({
+        role,
+        score: roleSimilarity(role, jobRoleText),
+      }));
+      const targetRoleScore = targetRoleMatches.length
+        ? Math.max(...targetRoleMatches.map(({ score: roleScoreValue }) => roleScoreValue))
+        : null;
       const experienceRoleScore = experienceRoles.length
         ? Math.max(...experienceRoles.map((role) => roleSimilarity(role, jobRoleText)))
         : null;
@@ -235,8 +284,11 @@ export const rankJobsForUser = (user, jobs) => {
       };
       let score = Object.entries(SCORE_WEIGHTS)
         .reduce((sum, [factor, weight]) => sum + weight * breakdown[factor], 0);
-      const hasRoleMismatch = (targetRoleScore !== null && targetRoleScore < 0.25)
-        || (experienceRoleScore !== null && experienceRoleScore < 0.25);
+      const targetRoleMismatch = targetRoleScore !== null && targetRoleScore < 0.25;
+      const experienceRoleMismatch = experienceRoleScore !== null && experienceRoleScore < 0.25;
+      const hasRoleMismatch = targetRoleScore === null
+        ? experienceRoleMismatch
+        : targetRoleMismatch && (experienceRoleScore === null || experienceRoleMismatch);
       if (hasRoleMismatch) score = Math.min(score, 0.59);
 
       const fitContext = analyzeCvMatch(profileText, jobText);
@@ -285,6 +337,7 @@ export const rankJobsForUser = (user, jobs) => {
           target_role: {
             score: targetRoleScore ?? 0,
             targets: targetRoles,
+            matches: targetRoleMatches,
             status: targetRoleScore === null ? 'not_provided' : scoreLabel(targetRoleScore),
           },
           eligibility: {

@@ -162,3 +162,45 @@ test('role-specific fit rewards matching history and skills while filtering lang
   assert.ok(matches[0].fit_context.match_reasons.some((reason) => reason.startsWith('Target roles:')));
   assert.ok(matches[0].fit_context.match_reasons.some((reason) => reason.startsWith('Eligibility:')));
 });
+
+test('role aliases match accounting, administration, analytics, project management, and customer service titles', () => {
+  const user = {
+    role: 'job_seeker',
+    workPreferences: {
+      targetRoles: [
+        'Accounting',
+        'Project Manager',
+        'Technical PM',
+        'Office Administration',
+        'Data analytics',
+        'Business Analytics',
+        'Customer Service Support',
+      ],
+    },
+  };
+  const jobs = [
+    ['accountant', 'Accountant'],
+    ['project-management', 'Project Management Officer'],
+    ['technical-pm', 'Technical Project Manager'],
+    ['admin-officer', 'Admin Officer'],
+    ['data-analyst', 'Data Analyst'],
+    ['business-analyst', 'Business Analyst'],
+    ['customer-service', 'Customer Service Officer'],
+  ].map(([id, title]) => createJob({
+    _id: id,
+    title,
+    location: 'Worldwide remote',
+    isRemote: true,
+    isWorldwideRemote: true,
+    workplaceType: 'remote',
+    pubDate: new Date(),
+    source: 'aggregated',
+  }));
+
+  const matches = rankJobsForUser(user, jobs);
+  assert.deepEqual(
+    matches.map(({ job }) => job._id).sort(),
+    jobs.map(({ _id }) => _id).sort(),
+  );
+  assert.ok(matches.every(({ matchBreakdown }) => matchBreakdown.roles >= 0.6));
+});

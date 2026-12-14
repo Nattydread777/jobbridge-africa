@@ -107,6 +107,50 @@ test('personalized digests select profile-matched eligible roles and reject weak
   assert.ok(selected[0].score >= 0.6);
 });
 
+test('digest selection includes strong saved-role matches and prioritizes coverage across target roles', () => {
+  const targetRoles = [
+    'Accounting',
+    'Project Manager',
+    'Technical PM',
+    'Office Administration',
+    'Data analytics',
+    'Business Analytics',
+    'Customer Service Support',
+  ];
+  const user = {
+    role: 'job_seeker',
+    workPreferences: { targetRoles },
+  };
+  const jobs = [
+    ['accountant', 'Accountant'],
+    ['project-management', 'Project Management Officer'],
+    ['technical-pm', 'Technical Project Manager'],
+    ['admin-officer', 'Admin Officer'],
+    ['data-analyst', 'Data Analyst'],
+    ['business-analyst', 'Business Analyst'],
+    ['customer-service', 'Customer Service Officer'],
+  ].map(([id, title]) => createJob({
+    _id: id,
+    title,
+    location: 'Worldwide remote',
+    isRemote: true,
+    isWorldwideRemote: true,
+    workplaceType: 'remote',
+    pubDate: new Date(),
+    source: 'aggregated',
+  }));
+
+  const selected = selectPersonalizedDigestJobs(user, jobs);
+  assert.equal(selected.length, targetRoles.length);
+  assert.deepEqual(
+    new Set(selected.map(({ job }) => job._id)),
+    new Set(jobs.map(({ _id }) => _id)),
+  );
+  assert.ok(selected.every(({ score, fit_context: fitContext }) => (
+    score < 0.6 && fitContext.target_role.score >= 0.6
+  )));
+});
+
 test('unsubscribe tokens are signed for one user and alert purpose', () => {
   const previousSecret = process.env.JOB_ALERT_UNSUBSCRIBE_SECRET;
   process.env.JOB_ALERT_UNSUBSCRIBE_SECRET = 'test-alert-secret';
