@@ -12,9 +12,7 @@ import {
 } from '../utils/jobFilters.js';
 import {
   createResponseCacheKey,
-  getCachedResponse,
   getOrLoadCachedResponse,
-  setCachedResponse,
 } from '../utils/responseCache.js';
 import {
   africaRelevanceExpression,
@@ -238,7 +236,8 @@ const PLACEHOLDER_EMPLOYER_NAMES = new Set([
   'employer',
   'various',
 ]);
-const PUBLIC_JOB_CACHE_TTL_MS = 15_000;
+const PUBLIC_JOB_CACHE_TTL_MS = 30_000;
+const PUBLIC_JOB_METADATA_CACHE_TTL_MS = 60_000;
 
 const cacheLanguages = (languages) => (
   Array.isArray(languages)
@@ -355,7 +354,7 @@ export const getFeaturedEmployers = asyncHandler(async (req, res) => {
       const rows = await Job.aggregate(featuredEmployerPipeline(req.user?.languages)).allowDiskUse(true);
       return collectFeaturedEmployers(rows);
     },
-    PUBLIC_JOB_CACHE_TTL_MS,
+    PUBLIC_JOB_METADATA_CACHE_TTL_MS,
   );
   const all = String(req.query?.all || '').toLowerCase() === 'true';
   const requestedLimit = Number.parseInt(req.query?.limit, 10) || 12;
@@ -364,6 +363,66 @@ export const getFeaturedEmployers = asyncHandler(async (req, res) => {
     employers: all ? employers : employers.slice(0, limit),
     total: employers.length,
   });
+});
+
+const getJobScopeCounts = (baseFilters, filters, languages) => {
+  const cacheKey = createResponseCacheKey('jobs:scope-counts', {
+    filters,
+    languages: cacheLanguages(languages),
+  });
+  return getOrLoadCachedResponse(
+    cacheKey,
+    async () => {
+      const [scopeCountResult] = await Job.aggregate([
+        { $match: { $and: baseFilters } },
+        {
+          $facet: {
+            all: [...jobDeduplicationCountStages()],
+            local: [
+              { $match: buildJobScopeFilter('local') },
+              ...jobDeduplicationCountStages(),
+            ],
+            remote: [
+              { $match: buildJobScopeFilter('remote') },
+              ...jobDeduplicationCountStages(),
+            ],
+          },
+        },
+      ]).allowDiskUse(true);
+      return {
+        all: scopeCountResult?.all?.[0]?.total || 0,
+        local: scopeCountResult?.local?.[0]?.total || 0,
+        remote: scopeCountResult?.remote?.[0]?.total || 0,
+      };
+    },
+    PUBLIC_JOB_METADATA_CACHE_TTL_MS,
+  );
+};
+
+export const getJobSummary = asyncHandler(async (req, res) => {
+  const languages = req.user?.languages || [];
+  const cacheKey = createResponseCacheKey('jobs:summary', {
+    languages: cacheLanguages(languages),
+  });
+  const summary = await getOrLoadCachedResponse(
+    cacheKey,
+    async () => {
+      const activeEligibleJobs = buildEligibleActiveJobFilter(languages);
+      const [countRows, sampleJob] = await Promise.all([
+        Job.aggregate([
+          { $match: activeEligibleJobs },
+          ...jobDeduplicationCountStages(),
+        ]).allowDiskUse(true),
+        Job.findOne(activeEligibleJobs)
+          .select('_id title companyName location sourceProvider slug')
+          .sort({ createdAt: -1 })
+          .lean(),
+      ]);
+      return { total: countRows[0]?.total || 0, sampleJob };
+    },
+    PUBLIC_JOB_METADATA_CACHE_TTL_MS,
+  );
+  res.status(200).json(summary);
 });
 
 // @desc    Get all jobs (public)
@@ -574,201 +633,174 @@ export const getJobs = asyncHandler(async (req, res) => {
     query: req.query,
     languages: cacheLanguages(req.user?.languages),
   });
-  const cachedResponse = getCachedResponse(responseCacheKey);
-  if (cachedResponse) return res.status(200).json(cachedResponse);
-
-  const scopeCountFilters = Object.fromEntries(
-    Object.entries(req.query).filter(([key]) => !['scope', 'page', 'cursor', 'limit'].includes(key)),
-  );
-  const scopeCountCacheKey = createResponseCacheKey('jobs:scope-counts', {
-    filters: scopeCountFilters,
-    languages: cacheLanguages(req.user?.languages),
-  });
-  const priorityStage = {
-    $addFields: {
-      source: { $ifNull: ['$source', 'employer'] },
-      workplaceType: {
-        $ifNull: [
-          '$workplaceType',
-          {
-            $cond: [
-              {
-                $or: [
-                  { $eq: ['$isRemote', true] },
-                  { $eq: ['$jobType', 'Remote'] },
-                  { $eq: ['$isWorldwideRemote', true] },
-                ],
-              },
-              'remote',
-              'on-site',
-            ],
-          },
-        ],
-      },
-      isDirectPosting: {
-        $cond: [
-          { $eq: [{ $ifNull: ['$source', 'employer'] }, 'employer'] },
-          { $ifNull: ['$isDirectPosting', true] },
-          false,
-        ],
-      },
-      _searchPriority: {
-        $cond: [
-          {
-            $and: [
-              { $eq: [{ $ifNull: ['$source', 'employer'] }, 'employer'] },
-              { $ne: [{ $ifNull: ['$isDirectPosting', true] }, false] },
-            ],
-          },
-          1,
-          0,
-        ],
-      },
-    },
-  };
-  const regionalPriorityStage = {
-    $addFields: {
-      _searchPriority: {
-        $add: [
-          { $multiply: [africaRelevanceExpression(), 3] },
-          { $ifNull: ['$_searchPriority', 0] },
-        ],
-      },
-    },
-  };
-  const pipeline = [
-    { $match: query },
-    priorityStage,
-    regionalPriorityStage,
-    ...jobDeduplicationStages(),
-  ];
-  if (cursorValue) {
-    const cursorDate = new Date(cursorValue.createdAt);
-    const cursorPriority = Number(cursorValue.priority);
-    pipeline.push({
-      $match: {
-        $or: [
-          { _searchPriority: { $lt: cursorPriority } },
-          {
-            _searchPriority: cursorPriority,
-            createdAt: { $lt: cursorDate },
-          },
-          {
-            _searchPriority: cursorPriority,
-            createdAt: cursorDate,
-            _id: { $lt: new mongoose.Types.ObjectId(cursorValue.id) },
-          },
-        ],
-      },
-    });
-  }
-  pipeline.push(
-    { $sort: { _searchPriority: -1, createdAt: -1, _id: -1 } },
-    { $skip: cursorValue ? 0 : (pageNumber - 1) * pageSize },
-    { $limit: pageSize + 1 },
-    {
-      $lookup: {
-        from: Job.collection.name,
-        localField: 'jobId',
-        foreignField: '_id',
-        as: 'deduplicatedJob',
-      },
-    },
-    { $unwind: '$deduplicatedJob' },
-    {
-      $replaceRoot: {
-        newRoot: {
-          $mergeObjects: [
-            '$deduplicatedJob',
-            {
-              source: '$source',
-              workplaceType: '$workplaceType',
-              isDirectPosting: '$isDirectPosting',
-              _searchPriority: '$_searchPriority',
-            },
-          ],
-        },
-      },
-    },
-    jobListProjection,
-    {
-      $lookup: {
-        from: User.collection.name,
-        localField: 'postedBy',
-        foreignField: '_id',
-        as: 'postedByUser',
-      },
-    },
-    { $unwind: { path: '$postedByUser', preserveNullAndEmptyArrays: true } },
-    {
+  const responseBody = await getOrLoadCachedResponse(responseCacheKey, async () => {
+    const scopeCountFilters = Object.fromEntries(
+      Object.entries(req.query).filter(([key]) => !['scope', 'page', 'cursor', 'limit'].includes(key)),
+    );
+    const scopeCountsPromise = getJobScopeCounts(
+      baseFilters,
+      scopeCountFilters,
+      req.user?.languages,
+    );
+    const priorityStage = {
       $addFields: {
-        postedBy: {
-          $cond: [
-            { $ifNull: ['$postedByUser._id', false] },
+        source: { $ifNull: ['$source', 'employer'] },
+        workplaceType: {
+          $ifNull: [
+            '$workplaceType',
             {
-              _id: '$postedByUser._id',
-              name: '$postedByUser.name',
-              email: '$postedByUser.email',
+              $cond: [
+                {
+                  $or: [
+                    { $eq: ['$isRemote', true] },
+                    { $eq: ['$jobType', 'Remote'] },
+                    { $eq: ['$isWorldwideRemote', true] },
+                  ],
+                },
+                'remote',
+                'on-site',
+              ],
             },
-            null,
+          ],
+        },
+        isDirectPosting: {
+          $cond: [
+            { $eq: [{ $ifNull: ['$source', 'employer'] }, 'employer'] },
+            { $ifNull: ['$isDirectPosting', true] },
+            false,
+          ],
+        },
+        _searchPriority: {
+          $cond: [
+            {
+              $and: [
+                { $eq: [{ $ifNull: ['$source', 'employer'] }, 'employer'] },
+                { $ne: [{ $ifNull: ['$isDirectPosting', true] }, false] },
+              ],
+            },
+            1,
+            0,
           ],
         },
       },
-    },
-    { $unset: 'postedByUser' },
-  );
-  const [jobs, scopeCounts] = await Promise.all([
-    Job.aggregate(pipeline).allowDiskUse(true),
-    getOrLoadCachedResponse(
-      scopeCountCacheKey,
-      async () => {
-        const [scopeCountResult] = await Job.aggregate([
-          { $match: { $and: baseFilters } },
-          {
-            $facet: {
-              all: [...jobDeduplicationCountStages()],
-              local: [
-                { $match: buildJobScopeFilter('local') },
-                ...jobDeduplicationCountStages(),
-              ],
-              remote: [
-                { $match: buildJobScopeFilter('remote') },
-                ...jobDeduplicationCountStages(),
-              ],
-            },
-          },
-        ]).allowDiskUse(true);
-        return {
-          all: scopeCountResult?.all?.[0]?.total || 0,
-          local: scopeCountResult?.local?.[0]?.total || 0,
-          remote: scopeCountResult?.remote?.[0]?.total || 0,
-        };
+    };
+    const regionalPriorityStage = {
+      $addFields: {
+        _searchPriority: {
+          $add: [
+            { $multiply: [africaRelevanceExpression(), 3] },
+            { $ifNull: ['$_searchPriority', 0] },
+          ],
+        },
       },
-      PUBLIC_JOB_CACHE_TTL_MS,
-    ),
-  ]);
-  const total = scopeCounts[selectedScope];
-  const hasMore = jobs.length > pageSize;
-  if (hasMore) jobs.pop();
-  const lastJob = jobs[jobs.length - 1];
-  const nextCursor = hasMore && lastJob
-    ? Buffer.from(JSON.stringify({
-      createdAt: lastJob.createdAt.toISOString(),
-      id: lastJob._id.toString(),
-      priority: lastJob._searchPriority,
-    })).toString('base64url')
-    : null;
+    };
+    const pipeline = [
+      { $match: query },
+      priorityStage,
+      regionalPriorityStage,
+      ...jobDeduplicationStages(),
+    ];
+    if (cursorValue) {
+      const cursorDate = new Date(cursorValue.createdAt);
+      const cursorPriority = Number(cursorValue.priority);
+      pipeline.push({
+        $match: {
+          $or: [
+            { _searchPriority: { $lt: cursorPriority } },
+            {
+              _searchPriority: cursorPriority,
+              createdAt: { $lt: cursorDate },
+            },
+            {
+              _searchPriority: cursorPriority,
+              createdAt: cursorDate,
+              _id: { $lt: new mongoose.Types.ObjectId(cursorValue.id) },
+            },
+          ],
+        },
+      });
+    }
+    pipeline.push(
+      { $sort: { _searchPriority: -1, createdAt: -1, _id: -1 } },
+      { $skip: cursorValue ? 0 : (pageNumber - 1) * pageSize },
+      { $limit: pageSize + 1 },
+      {
+        $lookup: {
+          from: Job.collection.name,
+          localField: 'jobId',
+          foreignField: '_id',
+          as: 'deduplicatedJob',
+        },
+      },
+      { $unwind: '$deduplicatedJob' },
+      {
+        $replaceRoot: {
+          newRoot: {
+            $mergeObjects: [
+              '$deduplicatedJob',
+              {
+                source: '$source',
+                workplaceType: '$workplaceType',
+                isDirectPosting: '$isDirectPosting',
+                _searchPriority: '$_searchPriority',
+              },
+            ],
+          },
+        },
+      },
+      jobListProjection,
+      {
+        $lookup: {
+          from: User.collection.name,
+          localField: 'postedBy',
+          foreignField: '_id',
+          as: 'postedByUser',
+        },
+      },
+      { $unwind: { path: '$postedByUser', preserveNullAndEmptyArrays: true } },
+      {
+        $addFields: {
+          postedBy: {
+            $cond: [
+              { $ifNull: ['$postedByUser._id', false] },
+              {
+                _id: '$postedByUser._id',
+                name: '$postedByUser.name',
+                email: '$postedByUser.email',
+              },
+              null,
+            ],
+          },
+        },
+      },
+      { $unset: 'postedByUser' },
+    );
+    const [jobs, scopeCounts] = await Promise.all([
+      Job.aggregate(pipeline).allowDiskUse(true),
+      scopeCountsPromise,
+    ]);
+    const total = scopeCounts[selectedScope];
+    const hasMore = jobs.length > pageSize;
+    if (hasMore) jobs.pop();
+    const lastJob = jobs[jobs.length - 1];
+    const nextCursor = hasMore && lastJob
+      ? Buffer.from(JSON.stringify({
+        createdAt: lastJob.createdAt.toISOString(),
+        id: lastJob._id.toString(),
+        priority: lastJob._searchPriority,
+      })).toString('base64url')
+      : null;
 
-  const responseBody = {
-    jobs: jobs.map(jobListItem),
-    page: pageNumber,
-    limit: pageSize,
-    total,
-    scopeCounts,
-    totalPages: Math.ceil(total / pageSize),
-    nextCursor,
-  };
-  setCachedResponse(responseCacheKey, responseBody, PUBLIC_JOB_CACHE_TTL_MS);
+    return {
+      jobs: jobs.map(jobListItem),
+      page: pageNumber,
+      limit: pageSize,
+      total,
+      scopeCounts,
+      totalPages: Math.ceil(total / pageSize),
+      nextCursor,
+    };
+  }, PUBLIC_JOB_CACHE_TTL_MS);
   res.status(200).json(responseBody);
 });
 
@@ -1026,8 +1058,7 @@ export const updateJob = asyncHandler(async (req, res) => {
     eligibilityScope: undefined,
     timezonePolicy: undefined,
   });
-  job.eligibilityScope = jobSignals.eligibilityScope;
-  job.timezonePolicy = jobSignals.timezonePolicy;
+  Object.assign(job, jobSignals);
 
   const updatedJob = await job.save();
   res.status(200).json(updatedJob);

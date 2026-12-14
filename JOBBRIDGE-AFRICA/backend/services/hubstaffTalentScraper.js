@@ -11,6 +11,7 @@ import {
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
+import { isExternalSourceProviderEnabled } from '../utils/jobFilters.js';
 import {
   filterSuppressedJobListings,
   markExistingJobObsolete,
@@ -261,6 +262,11 @@ const axiosOptions = {
 };
 
 export const ingestHubstaffTalentJobs = async () => {
+  if (!isExternalSourceProviderEnabled('hubstafftalent')) {
+    console.info('Hubstaff Talent ingestion is disabled by JOB_EXTERNAL_SOURCE_ALLOWLIST.');
+    return { pages: 0, fetched: 0, upserted: 0, skipped: 0, failedPages: 0, disabled: true };
+  }
+
   let fetched = 0;
   let upserted = 0;
   let skipped = 0;

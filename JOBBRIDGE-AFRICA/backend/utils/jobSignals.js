@@ -179,17 +179,22 @@ export const deriveJobSignals = (job) => {
       : africaLocation || africaRemoteScope
         ? 'africa_friendly'
         : 'unspecified';
+  const languageRequirements = getJobLanguageRequirements(job);
+  const minimumLanguageCount = MULTILINGUAL_REQUIREMENT_PATTERNS
+    .filter(({ pattern }) => new RegExp(pattern, 'i').test(allText))
+    .reduce((minimum, { count }) => Math.max(minimum, count), 0);
 
   return {
     eligibilityScope,
     timezonePolicy,
-    languageRequirements: getJobLanguageRequirements(job),
+    languageRequirements,
+    minimumLanguageCount,
+    hasLanguageGate: languageRequirements.length > 0 || minimumLanguageCount > 0,
   };
 };
 
-export const buildRegionRestrictedJobFilter = () => ({
+const buildLegacyRegionRestrictedJobFilter = () => ({
   $or: [
-    { eligibilityScope: 'region_restricted' },
     ...TEXT_FIELDS.map((field) => ({ [field]: { $regex: REGION_RESTRICTION_PATTERN, $options: 'i' } })),
     ...['locationRestriction', 'location'].map((field) => ({
       [field]: { $regex: REGION_LOCATION_PATTERN, $options: 'i' },
@@ -228,6 +233,18 @@ export const buildRegionRestrictedJobFilter = () => ({
   ],
 });
 
+export const buildRegionRestrictedJobFilter = () => ({
+  $or: [
+    { eligibilityScope: 'region_restricted' },
+    {
+      $and: [
+        { $or: [{ eligibilityScope: 'unspecified' }, { eligibilityScope: null }] },
+        buildLegacyRegionRestrictedJobFilter(),
+      ],
+    },
+  ],
+});
+
 const remoteJobFilter = () => ({
   $or: [
     { isRemote: true },
@@ -239,7 +256,7 @@ const remoteJobFilter = () => ({
   ],
 });
 
-export const buildGeographicallyEligibleJobFilter = () => ({
+const buildLegacyGeographicallyEligibleJobFilter = () => ({
   $and: [
     {
       $or: [
@@ -288,32 +305,109 @@ export const buildGeographicallyEligibleJobFilter = () => ({
         },
       ],
     },
-    { $nor: [buildRegionRestrictedJobFilter()] },
+    { $nor: [buildLegacyRegionRestrictedJobFilter()] },
+  ],
+});
+
+export const buildGeographicallyEligibleJobFilter = () => ({
+  $or: [
+    { eligibilityScope: { $in: ['worldwide', 'africa_friendly'] } },
+    {
+      $and: [
+        { $or: [{ eligibilityScope: 'unspecified' }, { eligibilityScope: null }] },
+        buildLegacyGeographicallyEligibleJobFilter(),
+      ],
+    },
   ],
 });
 
 export const buildLanguageEligibilityFilter = (languages = []) => {
   const knownLanguages = userLanguageIds(languages);
-  const unmetLanguagePatterns = LANGUAGE_DEFINITIONS
-    .filter(({ id }) => id !== 'english' && !knownLanguages.has(id))
-    .map(({ pattern }) => pattern);
-  const restrictionsToExclude = unmetLanguagePatterns.length
-    ? [{
-      $or: TEXT_FIELDS.map((field) => ({
-        [field]: {
-          $regex: languageRequirementPattern(`(?:${unmetLanguagePatterns.join('|')})`),
-          $options: 'i',
-        },
-      })),
-    }]
-    : [];
+  const unmetLanguages = LANGUAGE_DEFINITIONS
+    .filter(({ id }) => id !== 'english' && !knownLanguages.has(id));
   const languageCount = Array.isArray(languages) ? languages.filter((language) => String(language).trim()).length : 0;
-  restrictionsToExclude.push(...MULTILINGUAL_REQUIREMENT_PATTERNS
-    .filter(({ count }) => languageCount < count)
-    .map(({ pattern }) => ({
-      $or: TEXT_FIELDS.map((field) => ({ [field]: { $regex: pattern, $options: 'i' } })),
-    })));
-  return { $nor: restrictionsToExclude };
+  const filters = [];
+
+  if (languageCount === 0) {
+    const legacyLanguageGates = [
+      ...unmetLanguages.map(({ pattern }) => ({
+        $or: TEXT_FIELDS.map((field) => ({
+          [field]: {
+            $regex: languageRequirementPattern(pattern),
+            $options: 'i',
+          },
+        })),
+      })),
+      ...MULTILINGUAL_REQUIREMENT_PATTERNS.map(({ pattern }) => ({
+        $or: TEXT_FIELDS.map((field) => ({
+          [field]: { $regex: pattern, $options: 'i' },
+        })),
+      })),
+    ];
+    filters.push({
+      $or: [
+        { hasLanguageGate: false },
+        {
+          $and: [
+            { hasLanguageGate: { $exists: false } },
+            { $nor: legacyLanguageGates },
+          ],
+        },
+      ],
+    });
+  } else {
+    if (unmetLanguages.length) {
+      const unmetLanguageIds = unmetLanguages.map(({ id }) => id);
+      const legacyUnmetLanguageGates = unmetLanguages.map(({ pattern }) => ({
+        $or: TEXT_FIELDS.map((field) => ({
+          [field]: {
+            $regex: languageRequirementPattern(pattern),
+            $options: 'i',
+          },
+        })),
+      }));
+      filters.push({
+        $or: [
+          {
+            languageRequirements: {
+              $exists: true,
+              $nin: unmetLanguageIds,
+            },
+          },
+          {
+            $and: [
+              { languageRequirements: { $exists: false } },
+              { $nor: legacyUnmetLanguageGates },
+            ],
+          },
+        ],
+      });
+    }
+
+    const unmetMinimumCounts = MULTILINGUAL_REQUIREMENT_PATTERNS
+      .filter(({ count }) => languageCount < count);
+    if (unmetMinimumCounts.length) {
+      filters.push({
+        $or: [
+          { minimumLanguageCount: { $lte: languageCount } },
+          {
+            $and: [
+              { minimumLanguageCount: { $exists: false } },
+              {
+                $nor: unmetMinimumCounts.map(({ pattern }) => ({
+                  $or: TEXT_FIELDS.map((field) => ({
+                    [field]: { $regex: pattern, $options: 'i' },
+                  })),
+                })),
+              },
+            ],
+          },
+        ],
+      });
+    }
+  }
+
+  return filters.length ? { $and: filters } : {};
 };
 
 export const buildEligibleJobFilter = (languages = []) => ({
@@ -340,17 +434,22 @@ export const buildEligibilityScopeFilter = (scope) => {
   if (scope === 'region_restricted') return buildRegionRestrictedJobFilter();
   if (scope === 'worldwide') {
     return {
-      $and: [
-        buildGeographicallyEligibleJobFilter(),
+      $or: [
+        { eligibilityScope: 'worldwide' },
         {
-          $or: [
-            { isWorldwideRemote: true },
-            { eligibilityScope: 'worldwide' },
-            { locationRestriction: { $regex: WORLDWIDE_PATTERN, $options: 'i' } },
-            { location: { $regex: WORLDWIDE_PATTERN, $options: 'i' } },
-            ...TEXT_FIELDS.map((field) => ({
-              [field]: { $regex: WORLDWIDE_REMOTE_OPEN_PATTERN, $options: 'i' },
-            })),
+          $and: [
+            { $or: [{ eligibilityScope: 'unspecified' }, { eligibilityScope: null }] },
+            buildLegacyGeographicallyEligibleJobFilter(),
+            {
+              $or: [
+                { isWorldwideRemote: true },
+                { locationRestriction: { $regex: WORLDWIDE_PATTERN, $options: 'i' } },
+                { location: { $regex: WORLDWIDE_PATTERN, $options: 'i' } },
+                ...TEXT_FIELDS.map((field) => ({
+                  [field]: { $regex: WORLDWIDE_REMOTE_OPEN_PATTERN, $options: 'i' },
+                })),
+              ],
+            },
           ],
         },
       ],
@@ -358,21 +457,27 @@ export const buildEligibilityScopeFilter = (scope) => {
   }
   if (scope === 'africa_friendly') {
     return {
-      $and: [
-        buildGeographicallyEligibleJobFilter(),
+      $or: [
+        { eligibilityScope: 'africa_friendly' },
         {
-          $or: [
-            { locationRestriction: { $regex: AFRICA_EMEA_PATTERN, $options: 'i' } },
-            { location: { $regex: AFRICA_EMEA_PATTERN, $options: 'i' } },
-            { locationRestriction: { $regex: AFRICA_REGION_PATTERN, $options: 'i' } },
-            { location: { $regex: AFRICA_REGION_PATTERN, $options: 'i' } },
-            { locationRestriction: { $regex: AFRICA_CITY_PATTERN, $options: 'i' } },
-            { location: { $regex: AFRICA_CITY_PATTERN, $options: 'i' } },
-            { locationRestriction: { $regex: AFRICA_COUNTRY_CODE_PATTERN, $options: 'i' } },
-            { location: { $regex: AFRICA_COUNTRY_CODE_PATTERN, $options: 'i' } },
-            ...TEXT_FIELDS.map((field) => ({
-              [field]: { $regex: AFRICA_REMOTE_OPEN_PATTERN, $options: 'i' },
-            })),
+          $and: [
+            { $or: [{ eligibilityScope: 'unspecified' }, { eligibilityScope: null }] },
+            buildLegacyGeographicallyEligibleJobFilter(),
+            {
+              $or: [
+                { locationRestriction: { $regex: AFRICA_EMEA_PATTERN, $options: 'i' } },
+                { location: { $regex: AFRICA_EMEA_PATTERN, $options: 'i' } },
+                { locationRestriction: { $regex: AFRICA_REGION_PATTERN, $options: 'i' } },
+                { location: { $regex: AFRICA_REGION_PATTERN, $options: 'i' } },
+                { locationRestriction: { $regex: AFRICA_CITY_PATTERN, $options: 'i' } },
+                { location: { $regex: AFRICA_CITY_PATTERN, $options: 'i' } },
+                { locationRestriction: { $regex: AFRICA_COUNTRY_CODE_PATTERN, $options: 'i' } },
+                { location: { $regex: AFRICA_COUNTRY_CODE_PATTERN, $options: 'i' } },
+                ...TEXT_FIELDS.map((field) => ({
+                  [field]: { $regex: AFRICA_REMOTE_OPEN_PATTERN, $options: 'i' },
+                })),
+              ],
+            },
           ],
         },
       ],
@@ -391,21 +496,21 @@ export const buildTimezonePolicyFilter = (policy) => {
   return {
     $or: [
       { timezonePolicy: policy },
-      ...TEXT_FIELDS.map((field) => ({ [field]: { $regex: patterns[policy], $options: 'i' } })),
+      {
+        $and: [
+          { $or: [{ timezonePolicy: 'unspecified' }, { timezonePolicy: null }] },
+          {
+            $or: TEXT_FIELDS.map((field) => ({
+              [field]: { $regex: patterns[policy], $options: 'i' },
+            })),
+          },
+        ],
+      },
     ],
   };
 };
 
 export const africaRelevanceExpression = () => {
-  const fieldExpression = (field) => ({
-    $convert: { input: `$${field}`, to: 'string', onError: '', onNull: '' },
-  });
-  const textExpression = (fields) => ({
-    $concat: fields.flatMap((field) => [fieldExpression(field), ' ']),
-  });
-  const isMatch = (text, regex) => ({ $regexMatch: { input: text, regex, options: 'i' } });
-  const allText = textExpression(TEXT_FIELDS);
-  const locationText = textExpression(['locationRestriction', 'location']);
   const isRemote = {
     $or: [
       { $eq: ['$isRemote', true] },
@@ -414,36 +519,6 @@ export const africaRelevanceExpression = () => {
       { $eq: ['$jobType', 'Remote'] },
     ],
   };
-  const regionRestricted = isMatch(allText, REGION_RESTRICTION_PATTERN);
-  const worldwideScope = {
-    $or: [
-      { $eq: ['$isWorldwideRemote', true] },
-      isMatch(locationText, WORLDWIDE_PATTERN),
-      isMatch(allText, WORLDWIDE_REMOTE_OPEN_PATTERN),
-    ],
-  };
-  const isAfricanLocation = {
-    $or: [
-      isMatch(fieldExpression('locationRestriction'), AFRICA_REGION_PATTERN),
-      isMatch(fieldExpression('location'), AFRICA_REGION_PATTERN),
-      isMatch(fieldExpression('locationRestriction'), AFRICA_CITY_PATTERN),
-      isMatch(fieldExpression('location'), AFRICA_CITY_PATTERN),
-      isMatch(fieldExpression('locationRestriction'), AFRICA_COUNTRY_CODE_PATTERN),
-      isMatch(fieldExpression('location'), AFRICA_COUNTRY_CODE_PATTERN),
-    ],
-  };
-  const africaRemoteScope = {
-    $and: [
-      isRemote,
-      {
-        $or: [
-          isMatch(locationText, AFRICA_EMEA_PATTERN),
-          isMatch(allText, AFRICA_REMOTE_OPEN_PATTERN),
-        ],
-      },
-    ],
-  };
-  const globalRemoteScope = { $and: [isRemote, worldwideScope] };
   const isDirectPosting = {
     $and: [
       { $eq: [{ $ifNull: ['$source', 'employer'] }, 'employer'] },
@@ -454,10 +529,26 @@ export const africaRelevanceExpression = () => {
   return {
     $switch: {
       branches: [
-        { case: regionRestricted, then: 0 },
-        { case: globalRemoteScope, then: 5 },
-        { case: africaRemoteScope, then: 4 },
-        { case: isAfricanLocation, then: 3 },
+        { case: { $eq: ['$eligibilityScope', 'region_restricted'] }, then: 0 },
+        {
+          case: {
+            $and: [
+              isRemote,
+              { $eq: ['$eligibilityScope', 'worldwide'] },
+            ],
+          },
+          then: 5,
+        },
+        {
+          case: {
+            $and: [
+              isRemote,
+              { $eq: ['$eligibilityScope', 'africa_friendly'] },
+            ],
+          },
+          then: 4,
+        },
+        { case: { $eq: ['$eligibilityScope', 'africa_friendly'] }, then: 3 },
         { case: isDirectPosting, then: 1 },
       ],
       default: 0,

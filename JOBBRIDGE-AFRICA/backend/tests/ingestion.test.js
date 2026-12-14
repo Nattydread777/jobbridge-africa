@@ -6,12 +6,14 @@ import JobIngestionSuppression from '../models/JobIngestionSuppression.js';
 import {
   extractSchemaJobPostings,
   getCareerPageFallbackUrls,
+  ingestNigerianAtsBoards,
   NIGERIAN_ATS_BOARDS,
   isAllowedCrawlerHost,
   isCareerJobUrl,
   normalizePublicAtsJob,
   normalizeSchemaJobPosting,
   parseCrawlerTargets,
+  runCareerCrawls,
 } from '../services/careerScraperService.js';
 import {
   isWorldwideOnly,
@@ -263,6 +265,28 @@ test('allows target domains and ATS redirect hosts without opening redirects gen
   assert.equal(isAllowedCrawlerHost('jobs.lever.co', 'workforcegroup.com'), true);
   assert.equal(isAllowedCrawlerHost('careers.myworkdayjobs.com', 'workforcegroup.com'), true);
   assert.equal(isAllowedCrawlerHost('untrusted.example', 'whytecleon.com'), false);
+});
+
+test('source allowlist prevents disabled ATS and configured-domain fetches', async () => {
+  const previousAllowlist = process.env.JOB_EXTERNAL_SOURCE_ALLOWLIST;
+  process.env.JOB_EXTERNAL_SOURCE_ALLOWLIST = 'none';
+  try {
+    assert.deepEqual(await ingestNigerianAtsBoards(), {
+      fetched: 0,
+      upserted: 0,
+      unique: 0,
+    });
+    const results = await runCareerCrawls('https://example.com');
+    assert.deepEqual(results, [{
+      source: 'nigerian-public-ats',
+      fetched: 0,
+      upserted: 0,
+      unique: 0,
+    }]);
+  } finally {
+    if (previousAllowlist === undefined) delete process.env.JOB_EXTERNAL_SOURCE_ALLOWLIST;
+    else process.env.JOB_EXTERNAL_SOURCE_ALLOWLIST = previousAllowlist;
+  }
 });
 
 test('provides direct career-page URLs when a domain sitemap is missing', () => {

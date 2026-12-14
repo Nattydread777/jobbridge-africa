@@ -5,6 +5,8 @@ import { extractSalaryCurrency } from '../utils/salary.js';
 import {
   africaRelevanceExpression,
   buildEligibleJobFilter,
+  buildGeographicallyEligibleJobFilter,
+  buildLanguageEligibilityFilter,
   buildEligibilityScopeFilter,
   buildTimezonePolicyFilter,
   deriveJobSignals,
@@ -21,6 +23,8 @@ test('classifies worldwide, Africa-friendly, and region-restricted roles', () =>
     eligibilityScope: 'worldwide',
     timezonePolicy: 'unspecified',
     languageRequirements: [],
+    minimumLanguageCount: 0,
+    hasLanguageGate: false,
   });
   assert.deepEqual(deriveJobSignals({
     isRemote: true,
@@ -30,6 +34,8 @@ test('classifies worldwide, Africa-friendly, and region-restricted roles', () =>
     eligibilityScope: 'africa_friendly',
     timezonePolicy: 'flexible_async',
     languageRequirements: [],
+    minimumLanguageCount: 0,
+    hasLanguageGate: false,
   });
   assert.equal(deriveJobSignals({
     isRemote: true,
@@ -58,6 +64,8 @@ test('classifies worldwide, Africa-friendly, and region-restricted roles', () =>
     eligibilityScope: 'region_restricted',
     timezonePolicy: 'unspecified',
     languageRequirements: [],
+    minimumLanguageCount: 0,
+    hasLanguageGate: false,
   });
   assert.equal(isRegionRestrictedJob({
     isRemote: true,
@@ -83,6 +91,11 @@ test('builds scope and timezone filters without mixing restricted roles into Afr
   assert.equal(buildTimezonePolicyFilter('unknown'), null);
   assert.ok(africaRelevanceExpression().$switch);
   assert.ok(JSON.stringify(buildEligibleJobFilter()).includes('"$nor"'));
+  assert.deepEqual(
+    buildGeographicallyEligibleJobFilter().$or[0],
+    { eligibilityScope: { $in: ['worldwide', 'africa_friendly'] } },
+  );
+  assert.deepEqual(buildLanguageEligibilityFilter().$and[0].$or[0], { hasLanguageGate: false });
 });
 
 test('geographic eligibility keeps Africa and worldwide remote roles but rejects closed regions', () => {
@@ -137,4 +150,6 @@ test('extracts explicit supported salary currencies without guessing ambiguous d
   assert.ok(Job.schema.path('salaryCurrency'));
   assert.ok(Job.schema.path('eligibilityScope').enumValues.includes('region_restricted'));
   assert.ok(Job.schema.path('timezonePolicy').enumValues.includes('flexible_async'));
+  assert.ok(Job.schema.path('languageRequirements'));
+  assert.ok(Job.schema.path('hasLanguageGate'));
 });

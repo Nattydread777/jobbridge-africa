@@ -2,8 +2,10 @@ import Job from '../models/Job.js';
 import JobIngestionSuppression from '../models/JobIngestionSuppression.js';
 import { OBSOLETE_JOB_STATUSES } from '../utils/jobLifecycle.js';
 import {
+  buildExternalSourceProviderFilter,
   buildStaleExternalJobDateFilter,
   EXTERNAL_JOB_SOURCES,
+  isExternalSourceProviderEnabled,
   MAX_FEED_JOB_AGE_DAYS,
 } from '../utils/jobFilters.js';
 
@@ -19,18 +21,23 @@ export const buildObsoleteJobFilter = (now = new Date()) => {
     `^(?:${obsoleteStatusOptions})(?:\\s*[,/;|]\\s*(?:${obsoleteStatusOptions}))*$`,
     'i',
   );
+  const enabledProviderFilter = buildExternalSourceProviderFilter();
+  const staleExternalConditions = [
+    { source: { $in: FEED_SOURCES } },
+    ...(enabledProviderFilter ? [enabledProviderFilter] : []),
+    {
+      $or: [
+        { isActive: false },
+        { verificationStatus: 'low_trust' },
+        { status: { $in: [...OBSOLETE_JOB_STATUSES, obsoleteStatusPattern] } },
+        buildStaleExternalJobDateFilter(staleCutoff),
+      ],
+    },
+  ];
   return {
     $or: [
       { expiryDate: { $type: 'date', $lte: now } },
-      {
-        source: { $in: FEED_SOURCES },
-        $or: [
-          { isActive: false },
-          { verificationStatus: 'low_trust' },
-          { status: { $in: [...OBSOLETE_JOB_STATUSES, obsoleteStatusPattern] } },
-          buildStaleExternalJobDateFilter(staleCutoff),
-        ],
-      },
+      { $and: staleExternalConditions },
     ],
   };
 };
@@ -107,17 +114,20 @@ export const markExistingJobObsolete = async ({
 };
 
 export const filterSuppressedJobListings = async (listings, now = new Date()) => {
+  const enabledListings = listings.filter((listing) => (
+    listing && isExternalSourceProviderEnabled(listing.sourceProvider)
+  ));
   const sourceKeys = [...new Set(
-    listings.filter(Boolean).map(({ sourceKey }) => sourceKey).filter(Boolean),
+    enabledListings.map(({ sourceKey }) => sourceKey).filter(Boolean),
   )];
-  if (!sourceKeys.length) return listings;
+  if (!sourceKeys.length) return enabledListings;
 
   const suppressions = await JobIngestionSuppression.find({
     sourceKey: { $in: sourceKeys },
     expiresAt: { $gt: now },
   }).select('sourceKey').lean();
   const suppressedKeys = new Set(suppressions.map(({ sourceKey }) => sourceKey));
-  return listings.filter((listing) => !listing?.sourceKey || !suppressedKeys.has(listing.sourceKey));
+  return enabledListings.filter((listing) => !listing.sourceKey || !suppressedKeys.has(listing.sourceKey));
 };
 
 export const scheduleJobCleanup = () => {

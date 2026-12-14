@@ -13,6 +13,7 @@ import {
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
 import { evaluateExternalJobQuality } from '../utils/externalJobQuality.js';
+import { isExternalSourceProviderEnabled } from '../utils/jobFilters.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 import {
   filterSuppressedJobListings,
@@ -666,6 +667,7 @@ export const normalizePublicAtsJob = (posting, board, crawledAt = new Date()) =>
 };
 
 const fetchPublicAtsJobs = async (board) => {
+  if (!isExternalSourceProviderEnabled(`${board.type}:${board.slug}`)) return [];
   const requestOptions = board.type === 'workable'
     ? {
       method: 'POST',
@@ -732,6 +734,7 @@ const fetchPublicAtsJobs = async (board) => {
 export const ingestNigerianAtsBoards = async () => {
   const normalizedJobs = [];
   for (const board of NIGERIAN_ATS_BOARDS) {
+    if (!isExternalSourceProviderEnabled(`${board.type}:${board.slug}`)) continue;
     try {
       const jobs = await fetchPublicAtsJobs(board);
       normalizedJobs.push(...jobs);
@@ -978,11 +981,14 @@ export const runCareerCrawls = async (targets = process.env.CAREER_CRAWLER_DOMAI
     return [];
   }
   if (!domains.length) {
-    console.info('Configured-domain career crawling is disabled; public Nigerian ATS boards were still checked.');
+    console.info('Configured-domain career crawling is disabled; continuing with the public ATS results.');
     return results;
   }
 
-  for (const target of domains) {
+  const enabledDomains = domains.filter((target) => (
+    isExternalSourceProviderEnabled(`career-crawler:${new URL(target.url).hostname.toLowerCase()}`)
+  ));
+  for (const target of enabledDomains) {
     try {
       results.push(await crawlCareerDomain(target));
     } catch (error) {

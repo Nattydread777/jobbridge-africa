@@ -15,6 +15,7 @@ import {
   markExistingJobObsolete,
 } from './jobCleanupService.js';
 import {
+  isExternalSourceProviderEnabled,
   MAX_FEED_JOB_AGE_DAYS,
 } from '../utils/jobFilters.js';
 import {
@@ -249,6 +250,10 @@ const seedFallbackJobs = async (reason) => {
 };
 
 export const ingestHimalayasJobs = async () => {
+  if (!isExternalSourceProviderEnabled('himalayas')) {
+    console.info('Himalayas ingestion is disabled by JOB_EXTERNAL_SOURCE_ALLOWLIST.');
+    return { pages: 0, fetched: 0, upserted: 0, skipped: 0, disabled: true };
+  }
   let cursor;
   let fetched = 0;
   let upserted = 0;

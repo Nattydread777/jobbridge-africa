@@ -533,9 +533,20 @@ const Jobs = () => {
               </button>
             </div>
           ) : loading ? (
-            <div role="status" aria-live="polite" className="flex items-center gap-3 rounded-2xl bg-white p-6 text-stone-700 shadow-sm">
-              <span className="h-5 w-5 animate-spin rounded-full border-2 border-stone-300 border-t-terracotta" aria-hidden="true" />
-              Loading opportunities…
+            <div role="status" aria-live="polite" aria-label="Loading opportunities" className="grid min-w-0 gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+              <span className="sr-only">Loading opportunities…</span>
+              {Array.from({ length: 8 }, (_, index) => (
+                <div key={`job-skeleton-${index}`} aria-hidden="true" className="min-h-52 animate-pulse rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="h-4 w-2/3 rounded bg-slate-200" />
+                  <div className="mt-3 h-3 w-1/2 rounded bg-slate-100" />
+                  <div className="mt-6 h-3 w-full rounded bg-slate-100" />
+                  <div className="mt-2 h-3 w-4/5 rounded bg-slate-100" />
+                  <div className="mt-6 flex gap-2">
+                    <div className="h-6 w-20 rounded-full bg-slate-100" />
+                    <div className="h-6 w-16 rounded-full bg-slate-100" />
+                  </div>
+                </div>
+              ))}
             </div>
           ) : jobs.length === 0 ? (
             <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">

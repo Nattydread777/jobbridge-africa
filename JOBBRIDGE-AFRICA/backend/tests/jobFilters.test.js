@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildActiveJobFilter,
+  buildExternalSourceProviderFilter,
   buildFreshExternalJobDateFilter,
   buildStaleExternalJobDateFilter,
   getMaxFeedJobAgeDays,
+  isExternalSourceProviderEnabled,
   MAX_FEED_JOB_AGE_DAYS,
+  parseExternalSourceAllowlist,
 } from '../utils/jobFilters.js';
 
 test('active job filters exclude closed records and stale external-feed listings', () => {
@@ -40,4 +43,16 @@ test('external listing freshness uses the configured default and stable posting 
   assert.deepEqual(freshFilter.$or[1].$and[0], { postedAt: null });
   assert.deepEqual(freshFilter.$or[1].$and[1], { createdAt: { $gte: cutoff } });
   assert.deepEqual(freshFilter.$or[2].$and[2], { lastSeenAt: { $gte: cutoff } });
+});
+
+test('external source allowlists support exact providers, prefixes, and explicit disablement', () => {
+  const allowlist = parseExternalSourceAllowlist('himalayas, career-crawler:*, greenhouse:*');
+  const filter = buildExternalSourceProviderFilter(allowlist);
+
+  assert.equal(isExternalSourceProviderEnabled('himalayas', allowlist), true);
+  assert.equal(isExternalSourceProviderEnabled('career-crawler:example.com', allowlist), true);
+  assert.equal(isExternalSourceProviderEnabled('remotive', allowlist), false);
+  assert.equal(isExternalSourceProviderEnabled('remotive', parseExternalSourceAllowlist('none')), false);
+  assert.deepEqual(filter.$or[0], { sourceProvider: { $in: ['himalayas'] } });
+  assert.deepEqual(filter.$or[1], { sourceProvider: { $regex: '^career-crawler:' } });
 });

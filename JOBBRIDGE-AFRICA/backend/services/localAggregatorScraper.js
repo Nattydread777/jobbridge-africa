@@ -17,6 +17,9 @@ import {
   markExistingJobObsolete,
 } from './jobCleanupService.js';
 import {
+  isExternalSourceProviderEnabled,
+} from '../utils/jobFilters.js';
+import {
   getJobPostingExpiryDate,
   isIngestibleJobPosting,
 } from '../utils/jobLifecycle.js';
@@ -449,6 +452,7 @@ export const ingestMyJobMagListings = async () => {
   };
 
   for (const target of MYJOBMAG_TARGETS) {
+    if (!isExternalSourceProviderEnabled('myjobmag')) break;
     let pageUrl = target.url;
     for (let pageNumber = 1; pageUrl && pageNumber <= MAX_PAGES_PER_TARGET; pageNumber += 1) {
       try {
@@ -479,6 +483,7 @@ export const ingestMyJobMagListings = async () => {
   }
 
   for (const source of NIGERIAN_JOB_FEEDS) {
+    if (!isExternalSourceProviderEnabled(source.provider)) continue;
     try {
       await waitBeforeRequest();
       const response = await axios.get(source.url, {

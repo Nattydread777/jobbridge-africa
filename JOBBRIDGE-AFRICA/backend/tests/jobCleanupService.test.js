@@ -12,8 +12,12 @@ test('cleanup selects deadlines at or before now and obsolete external listings'
   const now = new Date('2026-11-30T12:00:00.000Z');
   const filter = buildObsoleteJobFilter(now);
   assert.equal(filter.$or[0].expiryDate.$lte, now);
-  assert.ok(filter.$or[1].$or.some((clause) => clause.status?.$in.includes('obsolete')));
-  assert.ok(filter.$or[1].$or.some((clause) => clause.isActive === false));
+  const externalConditions = filter.$or[1].$and;
+  const staleConditions = externalConditions.find((clause) => (
+    clause.$or?.some((condition) => condition.status || 'isActive' in condition)
+  )).$or;
+  assert.ok(staleConditions.some((clause) => clause.status?.$in.includes('obsolete')));
+  assert.ok(staleConditions.some((clause) => clause.isActive === false));
 });
 
 test('cleanup suppresses deleted feed identities before deleting expired and obsolete jobs', async () => {

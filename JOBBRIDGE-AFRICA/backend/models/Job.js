@@ -29,6 +29,9 @@ const jobSchema = new mongoose.Schema({
     type: String,
     enum: ['africa_eu_friendly', 'flexible_async', 'specific_timezone', 'unspecified'],
   },
+  languageRequirements: { type: [String], default: [] },
+  minimumLanguageCount: { type: Number, min: 0, max: 3, default: 0 },
+  hasLanguageGate: { type: Boolean, default: false },
   description: { type: String, required: true },
   fullDescription: { type: String, default: '' },
   requirements: { type: String }, // Changed from array to string for easier text input
@@ -86,6 +89,11 @@ jobSchema.index({ lastSeenAt: -1, createdAt: -1 });
 jobSchema.index({ source: 1, lastSeenAt: -1, createdAt: -1, _id: -1 });
 jobSchema.index({ pubDate: -1, createdAt: -1, _id: -1 });
 jobSchema.index({ source: 1, postedAt: -1, createdAt: -1 });
+jobSchema.index({ eligibilityScope: 1, source: 1, createdAt: -1 });
+jobSchema.index({ sourceProvider: 1, isActive: 1, eligibilityScope: 1, postedAt: -1, createdAt: -1 });
+jobSchema.index({ timezonePolicy: 1 });
+jobSchema.index({ hasLanguageGate: 1 });
+jobSchema.index({ languageRequirements: 1, minimumLanguageCount: 1 });
 
 // Virtual property to check if job is expired
 jobSchema.virtual('isExpired').get(function() {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Job from '../models/Job.js';
-import { getFeaturedEmployers, getJobs } from '../controllers/jobController.js';
+import { getFeaturedEmployers, getJobSummary, getJobs } from '../controllers/jobController.js';
 import { clearResponseCache } from '../utils/responseCache.js';
 
 const mockAggregate = (value) => ({
@@ -139,6 +139,39 @@ test('job scope counts are reused when users switch tabs with the same filters',
     assert.equal(pipelines.filter((pipeline) => pipeline.some((stage) => stage.$skip !== undefined)).length, 2);
   } finally {
     Job.aggregate = originalAggregate;
+    clearResponseCache();
+  }
+});
+
+test('job summary reuses cached deduplicated counts without running the listing pipeline', async () => {
+  clearResponseCache();
+  const originalAggregate = Job.aggregate;
+  const originalFindOne = Job.findOne;
+  let pipeline;
+  Job.aggregate = (value) => {
+    pipeline = value;
+    return mockAggregate([{ total: 14 }]);
+  };
+  Job.findOne = () => ({
+    select() { return this; },
+    sort() { return this; },
+    lean: async () => ({ _id: 'sample-job', title: 'Engineer' }),
+  });
+
+  try {
+    const res = createResponse();
+    await getJobSummary({ user: { languages: [] } }, res, (error) => {
+      throw error;
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.total, 14);
+    assert.ok(pipeline.some((stage) => stage.$count === 'total'));
+    assert.equal(pipeline.some((stage) => stage.$facet), false);
+    assert.equal(pipeline.some((stage) => stage.$skip !== undefined), false);
+  } finally {
+    Job.aggregate = originalAggregate;
+    Job.findOne = originalFindOne;
     clearResponseCache();
   }
 });

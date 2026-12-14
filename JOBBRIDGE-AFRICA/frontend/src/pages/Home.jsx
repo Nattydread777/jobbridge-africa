@@ -13,9 +13,12 @@ const Home = () => {
   const [jobType, setJobType] = useState("All");
   const [currentSlide, setCurrentSlide] = useState(0);
   const [jobCount, setJobCount] = useState(null);
+  const [isLoadingJobSummary, setIsLoadingJobSummary] = useState(true);
+  const [jobSummaryError, setJobSummaryError] = useState("");
   const [featuredEmployers, setFeaturedEmployers] = useState([]);
   const [featuredEmployerTotal, setFeaturedEmployerTotal] = useState(0);
   const [featuredEmployerError, setFeaturedEmployerError] = useState("");
+  const [isLoadingFeaturedEmployers, setIsLoadingFeaturedEmployers] = useState(true);
   const [showAllEmployers, setShowAllEmployers] = useState(false);
   const [isLoadingAllEmployers, setIsLoadingAllEmployers] = useState(false);
   const [sampleJob, setSampleJob] = useState(null);
@@ -25,14 +28,20 @@ const Home = () => {
 
   useEffect(() => {
     let active = true;
-    api.get("/jobs?limit=8").then(({ data }) => {
+    api.get("/jobs/summary").then(({ data }) => {
       if (!active) return;
-      const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
-      setJobCount(Number.isFinite(data?.total) ? data.total : jobs.length);
-      const representative = jobs.find((job) => job.sourceProvider !== "jobbridge-fallback");
-      if (representative) setSampleJob(representative);
+      if (!Number.isFinite(data?.total)) {
+        throw new Error("The jobs summary returned an unexpected response.");
+      }
+      setJobCount(data.total);
+      if (data?.sampleJob?.sourceProvider !== "jobbridge-fallback") {
+        setSampleJob(data?.sampleJob || null);
+      }
     }).catch((error) => {
       console.error("Could not load live job count:", error);
+      if (active) setJobSummaryError("Live job count could not be loaded right now.");
+    }).finally(() => {
+      if (active) setIsLoadingJobSummary(false);
     });
     api.get("/jobs/featured-employers?limit=12").then(({ data }) => {
       if (!active) return;
@@ -43,6 +52,8 @@ const Home = () => {
       if (!active) return;
       console.error("Could not load featured employers:", error);
       setFeaturedEmployerError("Featured employers could not be loaded right now.");
+    }).finally(() => {
+      if (active) setIsLoadingFeaturedEmployers(false);
     });
     return () => { active = false; };
   }, []);
@@ -565,13 +576,26 @@ const Home = () => {
         </div>
         <div className="mt-6 rounded-xl bg-charcoal p-5 text-white">
           <p className="text-sm text-slate-300">Current active listings on JobBridge Africa</p>
-          <p className="mt-1 text-3xl font-black">{jobCount === null ? "Loading…" : jobCount.toLocaleString()}</p>
+          {isLoadingJobSummary ? (
+            <div role="status" aria-label="Loading active listings" className="mt-2 h-9 w-28 animate-pulse rounded bg-white/20" />
+          ) : jobSummaryError ? (
+            <p role="status" className="mt-2 text-sm text-slate-200">{jobSummaryError}</p>
+          ) : (
+            <p className="mt-1 text-3xl font-black">{jobCount.toLocaleString()}</p>
+          )}
         </div>
-        {(featuredEmployers.length > 0 || featuredEmployerError) && (
+        {(isLoadingFeaturedEmployers || featuredEmployers.length > 0 || featuredEmployerError) && (
           <section className="mt-8 rounded-2xl bg-white p-6 shadow-sm">
             <h2 className="text-xl font-bold text-charcoal">Featured employers in current listings</h2>
             <p className="mt-1 text-sm text-slate-600">Ranked from active listings by listing volume and recent activity.</p>
             {featuredEmployerError && <p role="status" className="mt-3 text-sm text-slate-600">{featuredEmployerError}</p>}
+            {isLoadingFeaturedEmployers ? (
+              <ul role="status" aria-label="Loading featured employers" className="mt-4 flex flex-wrap gap-3">
+                {Array.from({ length: 12 }, (_, index) => (
+                  <li key={`employer-skeleton-${index}`} aria-hidden="true" className="h-9 w-28 animate-pulse rounded-full bg-slate-100" />
+                ))}
+              </ul>
+            ) : (
             <ul className="mt-4 flex flex-wrap gap-3">
               {(showAllEmployers ? featuredEmployers : featuredEmployers.slice(0, 12)).map((employer) => (
                 <li key={employer.name.toLocaleLowerCase("en")} className="rounded-full border border-slate-200 text-sm font-semibold text-slate-700">
@@ -585,6 +609,7 @@ const Home = () => {
                 </li>
               ))}
             </ul>
+            )}
             {featuredEmployerTotal > 12 && (
               <button
                 type="button"

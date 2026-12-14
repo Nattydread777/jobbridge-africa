@@ -5,6 +5,7 @@ import { optionalProtect, protect, employer } from '../middleware/authMiddleware
 import { 
     getJobs, 
     getFeaturedEmployers,
+    getJobSummary,
     getEmployerJobs,
     getJobById, 
     createJob, 
@@ -32,6 +33,7 @@ const outboundClickLimiter = rateLimit({
 
 // Public routes
 router.route('/').get(optionalProtect, getJobs);
+router.get('/summary', optionalProtect, getJobSummary);
 router.get('/featured-employers', optionalProtect, getFeaturedEmployers);
 router.get('/my-postings', protect, employer, getEmployerJobs);
 router.post('/:id/report', reportLimiter, reportJob);

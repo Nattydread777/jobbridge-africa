@@ -17,6 +17,7 @@ import {
   markExistingJobObsolete,
 } from './jobCleanupService.js';
 import {
+  isExternalSourceProviderEnabled,
   MAX_FEED_JOB_AGE_DAYS,
 } from '../utils/jobFilters.js';
 import {
@@ -247,6 +248,11 @@ const getJson = async (url, params = {}) => {
 };
 
 export const ingestHimalayasRemoteJobs = async () => {
+  if (!isExternalSourceProviderEnabled('himalayas')) {
+    console.info('Himalayas remote ingestion is disabled by JOB_EXTERNAL_SOURCE_ALLOWLIST.');
+    return { sourceName: 'Himalayas', fetched: 0, accepted: 0, rejected: 0, upserted: 0, disabled: true };
+  }
+
   let fetched = 0;
   let accepted = 0;
   let rejected = 0;
@@ -294,6 +300,11 @@ export const ingestHimalayasRemoteJobs = async () => {
 };
 
 export const ingestRemotiveRemoteJobs = async () => {
+  if (!isExternalSourceProviderEnabled('remotive')) {
+    console.info('Remotive ingestion is disabled by JOB_EXTERNAL_SOURCE_ALLOWLIST.');
+    return { sourceName: 'Remotive', fetched: 0, accepted: 0, rejected: 0, upserted: 0, disabled: true };
+  }
+
   try {
     const payload = await getJson(REMOTIVE_API);
     const result = await upsertJobs('Remotive', getRemotiveJobs(payload));
