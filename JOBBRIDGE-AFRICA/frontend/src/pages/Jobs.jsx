@@ -73,7 +73,7 @@ const Jobs = () => {
     setError("");
     const timer = window.setTimeout(async () => {
       const params = new URLSearchParams(search);
-      params.set("limit", "12");
+      params.set("limit", "24");
       try {
         const { data } = await api.get(`/jobs?${params.toString()}`, {
           signal: controller.signal,
@@ -547,7 +547,7 @@ const Jobs = () => {
             </section>
           ) : (
             <>
-              <div className="grid min-w-0 gap-6 md:grid-cols-2 xl:grid-cols-3">
+              <div className="grid min-w-0 gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                 {jobs.map((job) => (
                   <JobCard key={job._id} job={job} />
                 ))}

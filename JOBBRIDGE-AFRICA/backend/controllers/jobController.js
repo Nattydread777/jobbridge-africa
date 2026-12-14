@@ -47,17 +47,30 @@ const jobFieldLength = (field) => ({
   },
 });
 
+const jobDeduplicationKeyStage = () => ({
+  $addFields: {
+    _deduplicationKey: {
+      title: normalizeDeduplicationField('title'),
+      companyName: normalizeDeduplicationField('companyName'),
+      department: normalizeDeduplicationField('department'),
+      jobType: normalizeDeduplicationField('jobType'),
+      location: normalizeDeduplicationField('location'),
+      eligibilityScope: normalizeDeduplicationField('eligibilityScope'),
+    },
+  },
+});
+
+const jobDeduplicationCountStages = () => [
+  jobDeduplicationKeyStage(),
+  { $project: { _id: 0, _deduplicationKey: 1 } },
+  { $group: { _id: '$_deduplicationKey' } },
+  { $count: 'total' },
+];
+
 const jobDeduplicationStages = () => [
+  jobDeduplicationKeyStage(),
   {
     $addFields: {
-      _deduplicationKey: {
-        title: normalizeDeduplicationField('title'),
-        companyName: normalizeDeduplicationField('companyName'),
-        department: normalizeDeduplicationField('department'),
-        jobType: normalizeDeduplicationField('jobType'),
-        location: normalizeDeduplicationField('location'),
-        eligibilityScope: normalizeDeduplicationField('eligibilityScope'),
-      },
       _listingCompleteness: {
         $add: [
           jobFieldLength('fullDescription'),
@@ -74,16 +87,103 @@ const jobDeduplicationStages = () => [
       },
     },
   },
+  {
+    $project: {
+      _id: 1,
+      _deduplicationKey: 1,
+      _listingCompleteness: 1,
+      pubDate: 1,
+      createdAt: 1,
+      source: 1,
+      workplaceType: 1,
+      isDirectPosting: 1,
+      _searchPriority: 1,
+    },
+  },
   { $sort: { _listingCompleteness: -1, pubDate: -1, createdAt: -1, _id: -1 } },
   {
     $group: {
       _id: '$_deduplicationKey',
-      job: { $first: '$$ROOT' },
+      jobId: { $first: '$_id' },
+      createdAt: { $first: '$createdAt' },
+      source: { $first: '$source' },
+      workplaceType: { $first: '$workplaceType' },
+      isDirectPosting: { $first: '$isDirectPosting' },
+      _searchPriority: { $first: '$_searchPriority' },
     },
   },
-  { $replaceRoot: { newRoot: '$job' } },
-  { $unset: ['_deduplicationKey', '_listingCompleteness'] },
+  {
+    $project: {
+      _id: '$jobId',
+      jobId: 1,
+      createdAt: 1,
+      source: 1,
+      workplaceType: 1,
+      isDirectPosting: 1,
+      _searchPriority: 1,
+    },
+  },
 ];
+
+const JOB_LIST_FIELDS = [
+  '_id',
+  'title',
+  'companyName',
+  'companyLogo',
+  'companyLogoUrl',
+  'companySlug',
+  'location',
+  'locationRestriction',
+  'jobType',
+  'workplaceType',
+  'isRemote',
+  'isWorldwideRemote',
+  'salary',
+  'salaryRange',
+  'salaryCurrency',
+  'eligibilityScope',
+  'timezonePolicy',
+  'expiryDate',
+  'source',
+  'sourceProvider',
+  'sourceName',
+  'isDirectPosting',
+  'applicationLink',
+  'pubDate',
+  'createdAt',
+  'postedBy',
+];
+
+const JOB_SIGNAL_FIELDS = [
+  'excerpt',
+  'fullDescription',
+  'requirements',
+  'qualifications',
+  'responsibilities',
+  'benefits',
+];
+const JOB_AGGREGATE_FIELDS = [...new Set([
+  ...JOB_LIST_FIELDS,
+  ...JOB_SIGNAL_FIELDS,
+  '_searchPriority',
+])];
+const jobListProjection = {
+  $project: Object.fromEntries(JOB_AGGREGATE_FIELDS.map((field) => [field, 1])),
+};
+
+const jobListItem = (job) => {
+  const description = String(job.description || job.excerpt || '').replace(/\s+/g, ' ').trim();
+  const fields = Object.fromEntries(
+    JOB_LIST_FIELDS
+      .filter((field) => job[field] !== undefined)
+      .map((field) => [field, job[field]]),
+  );
+  return {
+    ...fields,
+    description: description.length > 600 ? `${description.slice(0, 599).trimEnd()}…` : description,
+    ...deriveJobSignals(job),
+  };
+};
 
 const parseOptionalExpiryDate = (value, res) => {
   if (value === undefined || value === null || value === '') return null;
@@ -134,6 +234,25 @@ const featuredEmployerPipeline = (languages = []) => [
     },
   },
   ...jobDeduplicationStages(),
+  {
+    $lookup: {
+      from: Job.collection.name,
+      localField: 'jobId',
+      foreignField: '_id',
+      as: 'featuredJob',
+    },
+  },
+  { $unwind: '$featuredJob' },
+  {
+    $project: {
+      _id: 1,
+      companyName: '$featuredJob.companyName',
+      lastSeenAt: '$featuredJob.lastSeenAt',
+      pubDate: '$featuredJob.pubDate',
+      createdAt: '$featuredJob.createdAt',
+      isWorldwideRemote: '$featuredJob.isWorldwideRemote',
+    },
+  },
   {
     $addFields: {
       _employerKey: {
@@ -206,7 +325,7 @@ const collectFeaturedEmployers = (rows) => {
 };
 
 export const getFeaturedEmployers = asyncHandler(async (req, res) => {
-  const rows = await Job.aggregate(featuredEmployerPipeline(req.user?.languages));
+  const rows = await Job.aggregate(featuredEmployerPipeline(req.user?.languages)).allowDiskUse(true);
   const employers = collectFeaturedEmployers(rows);
   const all = String(req.query?.all || '').toLowerCase() === 'true';
   const requestedLimit = Number.parseInt(req.query?.limit, 10) || 12;
@@ -242,10 +361,10 @@ export const getJobs = asyncHandler(async (req, res) => {
     datePosted,
     page = 1,
     cursor,
-    limit = 12,
+    limit = 24,
   } = req.query;
   const pageNumber = Math.max(1, Number.parseInt(page, 10) || 1);
-  const pageSize = Math.min(50, Math.max(1, Number.parseInt(limit, 10) || 12));
+  const pageSize = Math.min(50, Math.max(1, Number.parseInt(limit, 10) || 24));
   const selectedScope = String(scope || 'all').trim().toLowerCase();
   if (!['all', 'local', 'remote'].includes(selectedScope)) {
     res.status(400);
@@ -515,6 +634,31 @@ export const getJobs = asyncHandler(async (req, res) => {
     { $limit: pageSize + 1 },
     {
       $lookup: {
+        from: Job.collection.name,
+        localField: 'jobId',
+        foreignField: '_id',
+        as: 'deduplicatedJob',
+      },
+    },
+    { $unwind: '$deduplicatedJob' },
+    {
+      $replaceRoot: {
+        newRoot: {
+          $mergeObjects: [
+            '$deduplicatedJob',
+            {
+              source: '$source',
+              workplaceType: '$workplaceType',
+              isDirectPosting: '$isDirectPosting',
+              _searchPriority: '$_searchPriority',
+            },
+          ],
+        },
+      },
+    },
+    jobListProjection,
+    {
+      $lookup: {
         from: User.collection.name,
         localField: 'postedBy',
         foreignField: '_id',
@@ -546,18 +690,15 @@ export const getJobs = asyncHandler(async (req, res) => {
       {
         $facet: {
           all: [
-            ...jobDeduplicationStages(),
-            { $count: 'total' },
+            ...jobDeduplicationCountStages(),
           ],
           local: [
             { $match: buildJobScopeFilter('local') },
-            ...jobDeduplicationStages(),
-            { $count: 'total' },
+            ...jobDeduplicationCountStages(),
           ],
           remote: [
             { $match: buildJobScopeFilter('remote') },
-            ...jobDeduplicationStages(),
-            { $count: 'total' },
+            ...jobDeduplicationCountStages(),
           ],
         },
       },
@@ -582,7 +723,7 @@ export const getJobs = asyncHandler(async (req, res) => {
     : null;
 
   res.status(200).json({
-    jobs: jobs.map((job) => ({ ...job, ...deriveJobSignals(job) })),
+    jobs: jobs.map(jobListItem),
     page: pageNumber,
     limit: pageSize,
     total,

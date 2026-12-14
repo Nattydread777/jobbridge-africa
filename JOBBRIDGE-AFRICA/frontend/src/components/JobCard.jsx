@@ -100,21 +100,21 @@ const JobCard = ({ job }) => {
   };
 
   return (
-    <article className="min-w-0 break-words rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+    <article className="flex h-full min-w-0 flex-col break-words rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5">
       <div className="flex items-start gap-3">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 text-lg font-bold text-slate-600">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 text-base font-bold text-slate-600">
           {companyLogo && !logoFailed
             ? <img src={companyLogo} alt={`${job.companyName} logo`} className="h-full w-full object-contain" onError={() => setLogoFailed(true)} />
             : companyInitial}
         </div>
         <div className="min-w-0">
-          <h3 className="break-words text-lg font-semibold leading-snug text-primary">{job.title}</h3>
-          <p className="mt-1 break-words text-sm text-slate-700">{job.companyName}</p>
+          <h3 className="line-clamp-2 break-words text-base font-bold leading-snug text-[#0f172a] sm:text-lg">{job.title}</h3>
+          <p className="mt-0.5 truncate text-sm text-slate-700">{job.companyName}</p>
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
-        <span className="max-w-full break-words rounded-full bg-slate-100 px-3 py-1 text-slate-700">📍 {job.location}</span>
-        <span className={`max-w-full break-words rounded-full px-3 py-1 ${
+      <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+        <span className="max-w-full break-words rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">📍 {job.location}</span>
+        <span className={`max-w-full break-words rounded-full px-2.5 py-1 ${
           workMode === "Remote"
             ? isGlobalRemote
               ? "bg-blue-100 text-blue-900"
@@ -124,11 +124,11 @@ const JobCard = ({ job }) => {
           {locationEligibility}
         </span>
         {job.jobType && job.jobType !== workMode && (
-          <span className="max-w-full break-words rounded-full bg-violet-50 px-3 py-1 text-violet-900">
+          <span className="max-w-full break-words rounded-full bg-violet-50 px-2.5 py-1 text-violet-900">
             {job.jobType}
           </span>
         )}
-        <span className={`max-w-full break-words rounded-full px-3 py-1 ${
+        <span className={`max-w-full break-words rounded-full px-2.5 py-1 ${
           job.eligibilityScope === "region_restricted"
             ? "bg-rose-100 text-rose-900"
             : job.eligibilityScope === "africa_friendly"
@@ -138,78 +138,78 @@ const JobCard = ({ job }) => {
           {eligibilityLabel}
         </span>
         {timezoneLabel && (
-          <span className="max-w-full break-words rounded-full bg-indigo-50 px-3 py-1 text-indigo-900">{timezoneLabel}</span>
+          <span className="max-w-full break-words rounded-full bg-indigo-50 px-2.5 py-1 text-indigo-900">{timezoneLabel}</span>
         )}
       </div>
       {isSampleListing ? (
-        <p className="mt-2 inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
+        <p className="mt-2 inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
           Sample listing · external feed backup
         </p>
       ) : isDirectPosting ? (
-        <p className="mt-2 inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-900">
+        <p className="mt-2 inline-flex rounded-full bg-[#eab308]/20 px-2.5 py-1 text-[11px] font-semibold text-[#0f172a]">
           Direct employer · JobBridge matching
         </p>
       ) : (
-        <p className="mt-2 inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-terracotta-dark">
+        <p className="mt-2 inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-terracotta-dark">
           External listing · {sourceLabel}
         </p>
       )}
       {salaryLabel && (
-        <p className="mt-2 inline-flex rounded-lg bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-900">
+        <p className="mt-2 inline-flex rounded-lg bg-slate-50 px-2.5 py-1 text-sm font-bold text-[#0f172a]">
           💰 {salaryLabel}
         </p>
       )}
-      <div className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
-        <span className="rounded-full bg-slate-100 px-3 py-1 text-slate-700">
+      <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-medium">
+        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">
           {getRelativePostedTime(postedDate)}
         </span>
         {deadlineLabel && (
-          <span className="rounded-full bg-amber-50 px-3 py-1 text-amber-900">
-            Application deadline: {deadlineLabel}
+          <span className="rounded-full bg-amber-50 px-2.5 py-1 text-amber-900">
+            Deadline {deadlineLabel}
           </span>
         )}
       </div>
-      <p className="mt-2 break-words text-gray-700">
+      <p className="mt-2 line-clamp-2 break-words text-sm leading-5 text-slate-600">
         {descriptionPreview}
       </p>
       {isExternalListing && (
-        <p className="mt-1 text-xs text-slate-600">
+        <p className="mt-1 text-[11px] text-slate-500">
           Summary provided by source feed — view full role details on the official listing.
         </p>
       )}
-      <div className="mt-4 flex min-w-0 flex-wrap items-start gap-3">
+      <div className="mt-auto flex min-w-0 flex-wrap items-center gap-2 pt-3">
         <Link
           to={jobPath}
-          className="min-w-0 break-words font-medium text-accent hover:underline"
+          className="min-w-0 break-words text-sm font-semibold text-[#0f172a] hover:underline"
         >
-          View Details →
+          Details →
         </Link>
         {!isSampleListing && !isDirectPosting && job.applicationLink ? (
           <ExternalJobLink
             jobId={job._id}
             href={job.applicationLink}
-            className="max-w-full whitespace-normal break-words rounded bg-accent px-4 py-2 font-semibold text-white transition hover:bg-red-700"
+            className="max-w-full whitespace-normal break-words rounded-lg bg-[#d97706] px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-amber-700"
           >
-            Apply on official site ↗
+            Apply ↗
           </ExternalJobLink>
         ) : isDirectPosting && !isSampleListing ? (
           <button
             onClick={handleApply}
-            className="max-w-full whitespace-normal break-words rounded bg-accent px-4 py-2 font-semibold text-white transition hover:bg-red-700"
+            className="max-w-full whitespace-normal break-words rounded-lg bg-[#d97706] px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-amber-700"
           >
-            Apply Now
+            Apply
           </button>
         ) : null}
+        <a
+          href={`https://wa.me/?text=${encodeURIComponent(shareText)}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Share ${job.title} on WhatsApp`}
+          className="ml-auto inline-flex rounded-lg border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-50"
+        >
+          Share
+        </a>
       </div>
-      <a
-        href={`https://wa.me/?text=${encodeURIComponent(shareText)}`}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`Share ${job.title} on WhatsApp`}
-        className="mt-3 inline-flex max-w-full whitespace-normal break-words rounded-lg border border-emerald-200 px-3 py-2 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-50"
-      >
-        Share on WhatsApp
-      </a>
     </article>
   );
 };
