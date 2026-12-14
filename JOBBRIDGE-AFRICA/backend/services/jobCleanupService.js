@@ -1,11 +1,16 @@
 import Job from '../models/Job.js';
 import JobIngestionSuppression from '../models/JobIngestionSuppression.js';
 import { OBSOLETE_JOB_STATUSES } from '../utils/jobLifecycle.js';
+import {
+  buildStaleExternalJobDateFilter,
+  EXTERNAL_JOB_SOURCES,
+  MAX_FEED_JOB_AGE_DAYS,
+} from '../utils/jobFilters.js';
 
 const JOB_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 const JOB_SUPPRESSION_DURATION_MS = 90 * 24 * 60 * 60 * 1000;
-const FEED_FRESHNESS_MS = 30 * 24 * 60 * 60 * 1000;
-const FEED_SOURCES = ['himalayas', 'remotive', 'aggregated'];
+const FEED_FRESHNESS_MS = MAX_FEED_JOB_AGE_DAYS * 24 * 60 * 60 * 1000;
+const FEED_SOURCES = EXTERNAL_JOB_SOURCES;
 
 export const buildObsoleteJobFilter = (now = new Date()) => {
   const staleCutoff = new Date(now.getTime() - FEED_FRESHNESS_MS);
@@ -21,24 +26,9 @@ export const buildObsoleteJobFilter = (now = new Date()) => {
         source: { $in: FEED_SOURCES },
         $or: [
           { isActive: false },
+          { verificationStatus: 'low_trust' },
           { status: { $in: [...OBSOLETE_JOB_STATUSES, obsoleteStatusPattern] } },
-          { lastSeenAt: { $lt: staleCutoff } },
-          {
-            $and: [
-              { lastSeenAt: { $exists: false } },
-              {
-                $or: [
-                  { pubDate: { $lt: staleCutoff } },
-                  {
-                    $and: [
-                      { $or: [{ pubDate: { $exists: false } }, { pubDate: null }] },
-                      { createdAt: { $lt: staleCutoff } },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
+          buildStaleExternalJobDateFilter(staleCutoff),
         ],
       },
     ],
@@ -48,13 +38,14 @@ export const buildObsoleteJobFilter = (now = new Date()) => {
 const getSuppressionReason = (job, now) => {
   if (job.expiryDate && new Date(job.expiryDate) <= now) return 'expired';
   if (OBSOLETE_JOB_STATUSES.includes(String(job.status || '').toLowerCase())) return 'obsolete';
+  if (job.verificationStatus === 'low_trust') return 'low_trust';
   if (job.isActive === false) return 'inactive';
   return 'stale';
 };
 
 export const cleanupObsoleteJobs = async (now = new Date()) => {
   const candidates = await Job.find(buildObsoleteJobFilter(now))
-    .select('_id source sourceKey sourceProvider sourceUrl expiryDate status isActive')
+    .select('_id source sourceKey sourceProvider sourceUrl expiryDate status isActive verificationStatus')
     .lean();
   if (!candidates.length) return { deleted: 0, suppressed: 0 };
 

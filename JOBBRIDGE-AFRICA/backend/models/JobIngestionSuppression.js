@@ -6,7 +6,7 @@ const jobIngestionSuppressionSchema = new mongoose.Schema({
   sourceUrl: { type: String, default: '' },
   reason: {
     type: String,
-    enum: ['expired', 'obsolete', 'inactive', 'stale'],
+    enum: ['expired', 'obsolete', 'inactive', 'stale', 'low_trust'],
     required: true,
   },
   expiresAt: { type: Date, required: true },

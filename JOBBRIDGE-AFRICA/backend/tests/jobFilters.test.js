@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildActiveJobFilter, MAX_FEED_JOB_AGE_DAYS } from '../utils/jobFilters.js';
+import {
+  buildActiveJobFilter,
+  buildFreshExternalJobDateFilter,
+  buildStaleExternalJobDateFilter,
+  getMaxFeedJobAgeDays,
+  MAX_FEED_JOB_AGE_DAYS,
+} from '../utils/jobFilters.js';
 
 test('active job filters exclude closed records and stale external-feed listings', () => {
   const now = new Date('2026-11-27T12:00:00.000Z');
@@ -17,6 +23,21 @@ test('active job filters exclude closed records and stale external-feed listings
   assert.equal(freshness.$or[0].source.$in.includes('employer'), true);
 
   const externalSource = freshness.$or.find((condition) => condition.$and);
-  const lastSeenClause = externalSource.$and[1].$or[0];
-  assert.equal(lastSeenClause.lastSeenAt.$gte.getTime(), cutoff.getTime());
+  const postedAtClause = externalSource.$and[1].$or[0];
+  assert.equal(postedAtClause.postedAt.$gte.getTime(), cutoff.getTime());
+  assert.equal(externalSource.$and[2].verificationStatus.$ne, 'low_trust');
+});
+
+test('external listing freshness uses the configured default and stable posting date', () => {
+  const cutoff = new Date('2026-10-28T12:00:00.000Z');
+  const freshFilter = buildFreshExternalJobDateFilter(cutoff);
+  const staleFilter = buildStaleExternalJobDateFilter(cutoff);
+
+  assert.equal(getMaxFeedJobAgeDays('45'), 45);
+  assert.equal(getMaxFeedJobAgeDays('0'), 30);
+  assert.deepEqual(freshFilter.$or[0], { postedAt: { $gte: cutoff } });
+  assert.deepEqual(staleFilter.$or[0], { postedAt: { $lt: cutoff } });
+  assert.deepEqual(freshFilter.$or[1].$and[0], { postedAt: null });
+  assert.deepEqual(freshFilter.$or[1].$and[1], { createdAt: { $gte: cutoff } });
+  assert.deepEqual(freshFilter.$or[2].$and[2], { lastSeenAt: { $gte: cutoff } });
 });

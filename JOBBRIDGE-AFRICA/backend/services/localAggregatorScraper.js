@@ -4,6 +4,7 @@ import { load } from 'cheerio';
 import Job from '../models/Job.js';
 import { alertJobSeekersOfNewJobs } from './jobDigestService.js';
 import { cleanHtmlSnippet } from '../utils/sanitizer.js';
+import { evaluateExternalJobQuality } from '../utils/externalJobQuality.js';
 import {
   deriveJobSignals,
   isGeographicallyEligibleJob,
@@ -280,6 +281,8 @@ export const normalizeNigerianFeedListing = (listing, now = new Date()) => {
   const sourceKey = createHash('sha256')
     .update(`${source.provider}:${sourceUrl.toLowerCase()}`)
     .digest('hex');
+  const parsedPostedAt = listing.pubDate ? new Date(listing.pubDate) : null;
+  const postedAt = parsedPostedAt && !Number.isNaN(parsedPostedAt.getTime()) ? parsedPostedAt : null;
   const workplaceType = /\bhybrid\b/i.test(`${title} ${description}`)
     ? 'hybrid'
     : /\bremote\b/i.test(`${title} ${description}`)
@@ -308,15 +311,14 @@ export const normalizeNigerianFeedListing = (listing, now = new Date()) => {
       : /\bcontract\b/i.test(title) ? 'Contract'
         : /\bpart[- ]time\b/i.test(title) ? 'Part-Time'
           : workplaceType === 'remote' ? 'Remote' : 'Full-Time',
-    pubDate: listing.pubDate && !Number.isNaN(new Date(listing.pubDate).getTime())
-      ? new Date(listing.pubDate)
-      : now,
+    ...(postedAt ? { postedAt, pubDate: postedAt } : {}),
     expiryDate: getJobPostingExpiryDate(listing),
     isApproved: true,
     isActive: true,
   };
-  if (!isGeographicallyEligibleJob(normalized)) return null;
-  return { ...normalized, ...deriveJobSignals(normalized) };
+  const qualified = { ...normalized, ...evaluateExternalJobQuality(normalized) };
+  if (!isGeographicallyEligibleJob(qualified)) return null;
+  return { ...qualified, ...deriveJobSignals(qualified) };
 };
 
 export const deduplicateLocalListings = (listings) => {
@@ -350,6 +352,9 @@ export const normalizeMyJobMagListing = (listing) => {
     || !isIngestibleJobPosting({ ...listing, title, description })) return null;
 
   const sourceKey = createHash('sha256').update(listingUrl.toLowerCase()).digest('hex');
+  const sourceDate = listing.postedAt || listing.pubDate || listing.datePosted || listing.date;
+  const parsedPostedAt = sourceDate ? new Date(sourceDate) : null;
+  const postedAt = parsedPostedAt && !Number.isNaN(parsedPostedAt.getTime()) ? parsedPostedAt : null;
   const normalized = {
     sourceKey,
     source: 'aggregated',
@@ -369,13 +374,14 @@ export const normalizeMyJobMagListing = (listing) => {
     description,
     applicationLink: listingUrl,
     jobType: 'Full-Time',
-    pubDate: new Date(),
+    ...(postedAt ? { postedAt, pubDate: postedAt } : {}),
     expiryDate: getJobPostingExpiryDate(listing),
     isApproved: true,
     isActive: true,
   };
-  if (!isGeographicallyEligibleJob(normalized)) return null;
-  return { ...normalized, ...deriveJobSignals(normalized) };
+  const qualified = { ...normalized, ...evaluateExternalJobQuality(normalized) };
+  if (!isGeographicallyEligibleJob(qualified)) return null;
+  return { ...qualified, ...deriveJobSignals(qualified) };
 };
 
 export const upsertLocalJobListings = async (
@@ -386,7 +392,7 @@ export const upsertLocalJobListings = async (
   const newJobIds = [];
   const unsuppressedListings = await filterSuppressedJobListings(listings);
   for (const normalized of unsuppressedListings) {
-    const { sourceKey, ...fields } = normalized;
+    const { sourceKey, postedAt, ...fields } = normalized;
     try {
       const existing = await Job.findOne({ sourceUrl: fields.sourceUrl }).select('_id sourceKey');
       const update = {
@@ -402,12 +408,15 @@ export const upsertLocalJobListings = async (
         )
         : await Job.updateOne(
           { sourceKey },
-          { $set: { ...update, sourceKey } },
+          {
+            $set: { ...update, sourceKey },
+            $setOnInsert: postedAt ? { postedAt } : {},
+          },
           { upsert: true, runValidators: true },
         );
       if (result.upsertedCount || result.modifiedCount) upserted += 1;
       const newJobId = getUpsertedJobId(result);
-      if (newJobId) newJobIds.push(newJobId);
+      if (newJobId && normalized.verificationStatus !== 'low_trust') newJobIds.push(newJobId);
     } catch (error) {
       if (error.code !== 11000) throw error;
       const duplicate = await Job.findOne({ sourceUrl: fields.sourceUrl }).select('_id');

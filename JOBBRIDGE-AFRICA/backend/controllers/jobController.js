@@ -5,10 +5,17 @@ import JobOutboundClick from '../models/JobOutboundClick.js';
 import User from '../models/userModel.js';
 import JobReport from '../models/JobReport.js';
 import {
+  buildFreshExternalJobDateFilter,
   buildActiveJobFilter,
   buildEligibleActiveJobFilter,
   buildJobScopeFilter,
 } from '../utils/jobFilters.js';
+import {
+  createResponseCacheKey,
+  getCachedResponse,
+  getOrLoadCachedResponse,
+  setCachedResponse,
+} from '../utils/responseCache.js';
 import {
   africaRelevanceExpression,
   buildEligibleJobFilter,
@@ -144,10 +151,12 @@ const JOB_LIST_FIELDS = [
   'eligibilityScope',
   'timezonePolicy',
   'expiryDate',
+  'postedAt',
   'source',
   'sourceProvider',
   'sourceName',
   'isDirectPosting',
+  'verificationStatus',
   'applicationLink',
   'pubDate',
   'createdAt',
@@ -173,6 +182,10 @@ const jobListProjection = {
 
 const jobListItem = (job) => {
   const description = String(job.description || job.excerpt || '').replace(/\s+/g, ' ').trim();
+  const postingDate = job.postedAt || job.createdAt || job.lastSeenAt;
+  const ageInDays = postingDate
+    ? Math.max(0, Math.floor((Date.now() - new Date(postingDate).getTime()) / (24 * 60 * 60 * 1000)))
+    : null;
   const fields = Object.fromEntries(
     JOB_LIST_FIELDS
       .filter((field) => job[field] !== undefined)
@@ -182,6 +195,9 @@ const jobListItem = (job) => {
     ...fields,
     description: description.length > 600 ? `${description.slice(0, 599).trimEnd()}…` : description,
     ...deriveJobSignals(job),
+    verificationStatus: job.verificationStatus
+      || (job.source === 'employer' ? 'employer_posted' : 'unverified'),
+    listingAgeDays: Number.isFinite(ageInDays) ? ageInDays : null,
   };
 };
 
@@ -222,6 +238,13 @@ const PLACEHOLDER_EMPLOYER_NAMES = new Set([
   'employer',
   'various',
 ]);
+const PUBLIC_JOB_CACHE_TTL_MS = 15_000;
+
+const cacheLanguages = (languages) => (
+  Array.isArray(languages)
+    ? languages.map((language) => String(language).trim().toLowerCase()).sort()
+    : []
+);
 
 const featuredEmployerPipeline = (languages = []) => [
   {
@@ -250,6 +273,7 @@ const featuredEmployerPipeline = (languages = []) => [
       lastSeenAt: '$featuredJob.lastSeenAt',
       pubDate: '$featuredJob.pubDate',
       createdAt: '$featuredJob.createdAt',
+      postedAt: '$featuredJob.postedAt',
       isWorldwideRemote: '$featuredJob.isWorldwideRemote',
     },
   },
@@ -269,20 +293,17 @@ const featuredEmployerPipeline = (languages = []) => [
           },
         },
       },
-      _employerActivity: {
-        $ifNull: ['$lastSeenAt', { $ifNull: ['$pubDate', '$createdAt'] }],
-      },
+      _employerActivity: { $ifNull: ['$postedAt', '$createdAt'] },
       _globalRemoteListing: {
         $cond: [{ $eq: ['$isWorldwideRemote', true] }, 1, 0],
       },
     },
   },
   { $match: { _employerKey: { $ne: '' } } },
-  { $sort: { _employerActivity: -1, _id: 1 } },
   {
     $group: {
       _id: '$_employerKey',
-      name: { $first: '$companyName' },
+      name: { $min: '$companyName' },
       listingCount: { $sum: 1 },
       mostRecent: { $max: '$_employerActivity' },
       globalRemoteListings: { $sum: '$_globalRemoteListing' },
@@ -325,8 +346,17 @@ const collectFeaturedEmployers = (rows) => {
 };
 
 export const getFeaturedEmployers = asyncHandler(async (req, res) => {
-  const rows = await Job.aggregate(featuredEmployerPipeline(req.user?.languages)).allowDiskUse(true);
-  const employers = collectFeaturedEmployers(rows);
+  const cacheKey = createResponseCacheKey('featured-employers', {
+    languages: cacheLanguages(req.user?.languages),
+  });
+  const employers = await getOrLoadCachedResponse(
+    cacheKey,
+    async () => {
+      const rows = await Job.aggregate(featuredEmployerPipeline(req.user?.languages)).allowDiskUse(true);
+      return collectFeaturedEmployers(rows);
+    },
+    PUBLIC_JOB_CACHE_TTL_MS,
+  );
   const all = String(req.query?.all || '').toLowerCase() === 'true';
   const requestedLimit = Number.parseInt(req.query?.limit, 10) || 12;
   const limit = Math.min(24, Math.max(1, requestedLimit));
@@ -513,17 +543,7 @@ export const getJobs = asyncHandler(async (req, res) => {
       throw new Error('datePosted must be 24h, 7d, or 30d');
     }
     const postedAfter = new Date(Date.now() - ageInHours * 60 * 60 * 1000);
-    filters.push({
-      $or: [
-        { pubDate: { $gte: postedAfter } },
-        {
-          $and: [
-            { $or: [{ pubDate: { $exists: false } }, { pubDate: null }] },
-            { createdAt: { $gte: postedAfter } },
-          ],
-        },
-      ],
-    });
+    filters.push(buildFreshExternalJobDateFilter(postedAfter));
   }
   const baseFilters = [...filters];
   if (selectedScope !== 'all') filters.push(buildJobScopeFilter(selectedScope));
@@ -550,6 +570,20 @@ export const getJobs = asyncHandler(async (req, res) => {
   }
 
   const query = { $and: filters };
+  const responseCacheKey = createResponseCacheKey('jobs:response', {
+    query: req.query,
+    languages: cacheLanguages(req.user?.languages),
+  });
+  const cachedResponse = getCachedResponse(responseCacheKey);
+  if (cachedResponse) return res.status(200).json(cachedResponse);
+
+  const scopeCountFilters = Object.fromEntries(
+    Object.entries(req.query).filter(([key]) => !['scope', 'page', 'cursor', 'limit'].includes(key)),
+  );
+  const scopeCountCacheKey = createResponseCacheKey('jobs:scope-counts', {
+    filters: scopeCountFilters,
+    languages: cacheLanguages(req.user?.languages),
+  });
   const priorityStage = {
     $addFields: {
       source: { $ifNull: ['$source', 'employer'] },
@@ -683,33 +717,36 @@ export const getJobs = asyncHandler(async (req, res) => {
     },
     { $unset: 'postedByUser' },
   );
-  const [jobs, scopeCountResults] = await Promise.all([
+  const [jobs, scopeCounts] = await Promise.all([
     Job.aggregate(pipeline).allowDiskUse(true),
-    Job.aggregate([
-      { $match: { $and: baseFilters } },
-      {
-        $facet: {
-          all: [
-            ...jobDeduplicationCountStages(),
-          ],
-          local: [
-            { $match: buildJobScopeFilter('local') },
-            ...jobDeduplicationCountStages(),
-          ],
-          remote: [
-            { $match: buildJobScopeFilter('remote') },
-            ...jobDeduplicationCountStages(),
-          ],
-        },
+    getOrLoadCachedResponse(
+      scopeCountCacheKey,
+      async () => {
+        const [scopeCountResult] = await Job.aggregate([
+          { $match: { $and: baseFilters } },
+          {
+            $facet: {
+              all: [...jobDeduplicationCountStages()],
+              local: [
+                { $match: buildJobScopeFilter('local') },
+                ...jobDeduplicationCountStages(),
+              ],
+              remote: [
+                { $match: buildJobScopeFilter('remote') },
+                ...jobDeduplicationCountStages(),
+              ],
+            },
+          },
+        ]).allowDiskUse(true);
+        return {
+          all: scopeCountResult?.all?.[0]?.total || 0,
+          local: scopeCountResult?.local?.[0]?.total || 0,
+          remote: scopeCountResult?.remote?.[0]?.total || 0,
+        };
       },
-    ]).allowDiskUse(true),
+      PUBLIC_JOB_CACHE_TTL_MS,
+    ),
   ]);
-  const scopeCountResult = scopeCountResults[0] || {};
-  const scopeCounts = {
-    all: scopeCountResult.all?.[0]?.total || 0,
-    local: scopeCountResult.local?.[0]?.total || 0,
-    remote: scopeCountResult.remote?.[0]?.total || 0,
-  };
   const total = scopeCounts[selectedScope];
   const hasMore = jobs.length > pageSize;
   if (hasMore) jobs.pop();
@@ -722,7 +759,7 @@ export const getJobs = asyncHandler(async (req, res) => {
     })).toString('base64url')
     : null;
 
-  res.status(200).json({
+  const responseBody = {
     jobs: jobs.map(jobListItem),
     page: pageNumber,
     limit: pageSize,
@@ -730,7 +767,9 @@ export const getJobs = asyncHandler(async (req, res) => {
     scopeCounts,
     totalPages: Math.ceil(total / pageSize),
     nextCursor,
-  });
+  };
+  setCachedResponse(responseCacheKey, responseBody, PUBLIC_JOB_CACHE_TTL_MS);
+  res.status(200).json(responseBody);
 });
 
 export const getEmployerJobs = asyncHandler(async (req, res) => {

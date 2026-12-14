@@ -10,11 +10,15 @@ import {
   WORLDWIDE_PATTERN,
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
+import { evaluateExternalJobQuality } from '../utils/externalJobQuality.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 import {
   filterSuppressedJobListings,
   markExistingJobObsolete,
 } from './jobCleanupService.js';
+import {
+  MAX_FEED_JOB_AGE_DAYS,
+} from '../utils/jobFilters.js';
 import {
   getJobPostingExpiryDate,
   isIngestibleJobPosting,
@@ -120,7 +124,9 @@ export const normalizeRemoteJob = (sourceName, rawJob) => {
 
   if (!companyName || !title || !description || !sourceUrl || !applicationLink) return null;
 
-  const pubDate = asDate(rawJob.pubDate || rawJob.publication_date || rawJob.date || rawJob.createdAt) || new Date();
+  const postedAt = asDate(
+    rawJob.postedAt || rawJob.pubDate || rawJob.publication_date || rawJob.date || rawJob.createdAt,
+  );
   const expiryDate = getJobPostingExpiryDate(rawJob);
 
   const companySlug = asText(rawJob.companySlug || rawJob.company_slug || rawJob.company?.slug)
@@ -145,7 +151,7 @@ export const normalizeRemoteJob = (sourceName, rawJob) => {
     companySlug,
     excerpt,
     description,
-    pubDate,
+    ...(postedAt ? { postedAt, pubDate: postedAt } : {}),
     applicationLink,
     locationRestriction: location,
     location: location || 'Remote',
@@ -163,8 +169,9 @@ export const normalizeRemoteJob = (sourceName, rawJob) => {
     isApproved: true,
     isActive: true,
   };
-  if (!isGeographicallyEligibleJob(normalized)) return null;
-  return { ...normalized, ...deriveJobSignals(normalized) };
+  const qualified = { ...normalized, ...evaluateExternalJobQuality(normalized) };
+  if (!isGeographicallyEligibleJob(qualified)) return null;
+  return { ...qualified, ...deriveJobSignals(qualified) };
 };
 
 const getHimalayasJobs = (payload) => {
@@ -198,20 +205,27 @@ const upsertJobs = async (sourceName, rawJobs) => {
     });
   }
   const candidates = rawJobs.map((rawJob) => normalizeRemoteJob(sourceName, rawJob)).filter(Boolean);
-  const normalizedJobs = await filterSuppressedJobListings(candidates);
+  const staleCutoff = Date.now() - MAX_FEED_JOB_AGE_DAYS * 24 * 60 * 60 * 1000;
+  const freshCandidates = candidates.filter((job) => (
+    !job.postedAt || job.postedAt.getTime() >= staleCutoff
+  ));
+  const normalizedJobs = await filterSuppressedJobListings(freshCandidates);
   let rejected = rawJobs.length - normalizedJobs.length;
 
   for (const normalized of normalizedJobs) {
-    const { sourceKey, ...fields } = normalized;
+    const { sourceKey, postedAt, ...fields } = normalized;
     const result = await Job.updateOne(
       { sourceKey, source: 'aggregated', sourceProvider: sourceName.toLowerCase() },
-      { $set: { ...fields, lastSeenAt: new Date() }, $setOnInsert: { sourceKey } },
+      {
+        $set: { ...fields, lastSeenAt: new Date() },
+        $setOnInsert: { sourceKey, ...(postedAt ? { postedAt } : {}) },
+      },
       { upsert: true, runValidators: true },
     );
     accepted += 1;
     if (result.upsertedCount || result.modifiedCount) upserted += 1;
     const newJobId = getUpsertedJobId(result);
-    if (newJobId) newJobIds.push(newJobId);
+    if (newJobId && normalized.verificationStatus !== 'low_trust') newJobIds.push(newJobId);
   }
 
   console.info(`${sourceName} ingestion: ${rawJobs.length} fetched, ${accepted} geographically eligible accepted, ${rejected} rejected, ${upserted} inserted or updated.`);

@@ -8,7 +8,53 @@ import {
 } from './jobSignals.js';
 import { OBSOLETE_JOB_STATUSES } from './jobLifecycle.js';
 
-export const MAX_FEED_JOB_AGE_DAYS = 30;
+export const DEFAULT_MAX_FEED_JOB_AGE_DAYS = 30;
+export const getMaxFeedJobAgeDays = (value = process.env.JOB_MAX_AGE_DAYS) => {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0
+    ? parsed
+    : DEFAULT_MAX_FEED_JOB_AGE_DAYS;
+};
+export const MAX_FEED_JOB_AGE_DAYS = getMaxFeedJobAgeDays();
+export const EXTERNAL_JOB_SOURCES = ['himalayas', 'remotive', 'aggregated'];
+
+export const buildFreshExternalJobDateFilter = (cutoff) => ({
+  $or: [
+    { postedAt: { $gte: cutoff } },
+    {
+      $and: [
+        { postedAt: null },
+        { createdAt: { $gte: cutoff } },
+      ],
+    },
+    {
+      $and: [
+        { postedAt: null },
+        { createdAt: null },
+        { lastSeenAt: { $gte: cutoff } },
+      ],
+    },
+  ],
+});
+
+export const buildStaleExternalJobDateFilter = (cutoff) => ({
+  $or: [
+    { postedAt: { $lt: cutoff } },
+    {
+      $and: [
+        { postedAt: null },
+        { createdAt: { $lt: cutoff } },
+      ],
+    },
+    {
+      $and: [
+        { postedAt: null },
+        { createdAt: null },
+        { lastSeenAt: { $lt: cutoff } },
+      ],
+    },
+  ],
+});
 const obsoleteStatusOptions = OBSOLETE_JOB_STATUSES.join('|');
 const obsoleteStatusPattern = new RegExp(
   `^(?:${obsoleteStatusOptions})(?:\\s*[,/;|]\\s*(?:${obsoleteStatusOptions}))*$`,
@@ -22,23 +68,9 @@ export const buildActiveJobFilter = (now = new Date()) => {
       { source: { $in: ['employer', null] } },
       {
         $and: [
-          { source: { $in: ['himalayas', 'remotive', 'aggregated'] } },
-          {
-            $or: [
-              { lastSeenAt: { $gte: freshnessCutoff } },
-              {
-                $and: [
-                  { lastSeenAt: { $exists: false } },
-                  {
-                    $or: [
-                      { pubDate: { $gte: freshnessCutoff } },
-                      { createdAt: { $gte: freshnessCutoff } },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
+          { source: { $in: EXTERNAL_JOB_SOURCES } },
+          buildFreshExternalJobDateFilter(freshnessCutoff),
+          { verificationStatus: { $ne: 'low_trust' } },
         ],
       },
     ],

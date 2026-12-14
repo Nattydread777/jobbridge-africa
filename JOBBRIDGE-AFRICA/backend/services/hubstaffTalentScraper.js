@@ -4,6 +4,7 @@ import { load } from 'cheerio';
 import Job from '../models/Job.js';
 import { alertJobSeekersOfNewJobs } from './jobDigestService.js';
 import { cleanHtmlSnippet } from '../utils/sanitizer.js';
+import { evaluateExternalJobQuality } from '../utils/externalJobQuality.js';
 import {
   deriveJobSignals,
   isGeographicallyEligibleJob,
@@ -179,7 +180,7 @@ export const normalizeHubstaffTalentListing = (listing, now = new Date()) => {
   const applicationLink = hubstaffUrl(listing.applicationUrl, HUBSTAFF_ORIGIN, true);
   if (!title || !companyName || !description || !sourceUrl || !applicationLink) return null;
 
-  const pubDate = parseDate(listing.postedDate) || now;
+  const postedAt = parseDate(listing.postedDate);
   const sourceKey = createHash('sha256').update(sourceUrl.toLowerCase()).digest('hex');
   const statedLocation = String(listing.locationRestriction || listing.location || '').trim();
   const hasSpecificLocation = Boolean(
@@ -211,17 +212,18 @@ export const normalizeHubstaffTalentListing = (listing, now = new Date()) => {
     salaryCurrency: extractSalaryCurrency(undefined, listing.salary),
     categories: [],
     tags: Array.isArray(listing.tags) ? [...new Set(listing.tags.map(String).map(tag => tag.trim()).filter(Boolean))] : [],
-    pubDate,
+    ...(postedAt ? { postedAt, pubDate: postedAt } : {}),
     expiryDate: getJobPostingExpiryDate(listing),
     isApproved: true,
     isActive: true,
   };
-  if (!isGeographicallyEligibleJob(normalized)) return null;
-  return { ...normalized, ...deriveJobSignals(normalized) };
+  const qualified = { ...normalized, ...evaluateExternalJobQuality(normalized) };
+  if (!isGeographicallyEligibleJob(qualified)) return null;
+  return { ...qualified, ...deriveJobSignals(qualified) };
 };
 
 const upsertHubstaffJob = async (normalized) => {
-  const { sourceKey, ...fields } = normalized;
+  const { sourceKey, postedAt, ...fields } = normalized;
   const existing = await Job.findOne({ sourceUrl: fields.sourceUrl }).select('_id sourceKey');
   const update = {
     ...fields,
@@ -234,7 +236,10 @@ const upsertHubstaffJob = async (normalized) => {
       ? await Job.updateOne({ _id: existing._id }, { $set: update }, { runValidators: true })
       : await Job.updateOne(
         { sourceKey },
-        { $set: { ...update, sourceKey } },
+        {
+          $set: { ...update, sourceKey },
+          $setOnInsert: postedAt ? { postedAt } : {},
+        },
         { upsert: true, runValidators: true },
       );
   } catch (error) {
@@ -334,7 +339,7 @@ export const ingestHubstaffTalentJobs = async () => {
         const result = await upsertHubstaffJob(normalized);
         if (result.upsertedCount || result.modifiedCount) upserted += 1;
         const newJobId = getUpsertedJobId(result);
-        if (newJobId) newJobIds.push(newJobId);
+        if (newJobId && normalized.verificationStatus !== 'low_trust') newJobIds.push(newJobId);
       }
 
       console.info(`Hubstaff Talent page ${page}: parsed ${newListings.length} new remote listings.`);

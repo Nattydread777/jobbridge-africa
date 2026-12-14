@@ -45,6 +45,15 @@ const getDeadlineLabel = (value) => {
     : null;
 };
 
+const getCompactRemoteLocation = (value) => {
+  const locations = String(value || "")
+    .split(/[,;|\n]+/)
+    .map((location) => location.trim())
+    .filter(Boolean);
+  if (locations.length <= 2) return String(value || "");
+  return `${locations.slice(0, 2).join(", ")} +${locations.length - 2} more`;
+};
+
 const JobCard = ({ job }) => {
   const [logoFailed, setLogoFailed] = useState(false);
   const { isAuthenticated } = useAuth();
@@ -52,7 +61,7 @@ const JobCard = ({ job }) => {
   const isSampleListing = job.sourceProvider === "jobbridge-fallback";
   const isDirectPosting = job.source === "employer"
     || (job.source == null && job.isDirectPosting !== false);
-  const postedDate = job.pubDate || job.createdAt;
+  const postedDate = job.postedAt || job.pubDate || job.createdAt;
   const deadlineLabel = getDeadlineLabel(job.expiryDate);
   const companyInitial = job.companyName?.trim()?.[0]?.toUpperCase() || "?";
   const companyLogo = job.companyLogoUrl || job.companyLogo;
@@ -73,6 +82,9 @@ const JobCard = ({ job }) => {
   const locationEligibility = workMode === "Remote"
     ? isGlobalRemote ? "Worldwide remote" : "Africa-eligible remote"
     : `African local · ${workMode}`;
+  const displayLocation = workMode === "Remote"
+    ? getCompactRemoteLocation(job.location)
+    : job.location;
   const sourceLabel = job.sourceName || job.sourceProvider || (isDirectPosting ? "Direct employer" : "External source");
   const salaryLabel = formatSalaryLabel(job);
   const eligibilityLabel = {
@@ -113,7 +125,12 @@ const JobCard = ({ job }) => {
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-semibold">
-        <span className="max-w-full break-words rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">📍 {job.location}</span>
+        <span
+          title={job.location}
+          className="max-w-full break-words rounded-full bg-slate-100 px-2.5 py-1 text-slate-700"
+        >
+          📍 {displayLocation}
+        </span>
         <span className={`max-w-full break-words rounded-full px-2.5 py-1 ${
           workMode === "Remote"
             ? isGlobalRemote
@@ -152,6 +169,11 @@ const JobCard = ({ job }) => {
       ) : (
         <p className="mt-2 inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-terracotta-dark">
           External listing · {sourceLabel}
+        </p>
+      )}
+      {isExternalListing && job.verificationStatus === "unverified" && (
+        <p className="mt-1 inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+          Source not independently verified
         </p>
       )}
       {salaryLabel && (
@@ -237,8 +259,11 @@ JobCard.propTypes = {
     isWorldwideRemote: PropTypes.bool,
     applicationLink: PropTypes.string,
     pubDate: PropTypes.oneOfType([PropTypes.string, PropTypes.number, PropTypes.instanceOf(Date)]),
+    postedAt: PropTypes.oneOfType([PropTypes.string, PropTypes.number, PropTypes.instanceOf(Date)]),
     createdAt: PropTypes.oneOfType([PropTypes.string, PropTypes.number, PropTypes.instanceOf(Date)]),
     expiryDate: PropTypes.oneOfType([PropTypes.string, PropTypes.number, PropTypes.instanceOf(Date)]),
+    verificationStatus: PropTypes.string,
+    listingAgeDays: PropTypes.number,
   }).isRequired,
 };
 

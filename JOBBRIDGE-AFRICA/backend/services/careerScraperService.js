@@ -12,6 +12,7 @@ import {
   isNigerianLocation,
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
+import { evaluateExternalJobQuality } from '../utils/externalJobQuality.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 import {
   filterSuppressedJobListings,
@@ -561,15 +562,16 @@ export const normalizeSchemaJobPosting = (posting, rootUrlValue, crawledAt = new
     salaryRange: posting.salary || 'Competitive',
     salaryCurrency: posting.salaryCurrency || extractSalaryCurrency(undefined, posting.salary),
     expiryDate: getJobPostingExpiryDate({ expiryDate: posting.validThrough }),
-    ...(posting.datePosted ? { pubDate: posting.datePosted } : {}),
+    ...(posting.datePosted ? { postedAt: posting.datePosted, pubDate: posting.datePosted } : {}),
     applicationLink: posting.applicationUrl,
     source: 'aggregated',
     isDirectPosting: false,
     isApproved: true,
     isActive: !posting.validThrough || posting.validThrough > new Date(),
   };
-  if (!isGeographicallyEligibleJob(normalized)) return null;
-  return { ...normalized, ...deriveJobSignals(normalized) };
+  const qualified = { ...normalized, ...evaluateExternalJobQuality(normalized) };
+  if (!isGeographicallyEligibleJob(qualified)) return null;
+  return { ...qualified, ...deriveJobSignals(qualified) };
 };
 
 const getPublicAtsLocation = (posting, boardType) => {
@@ -653,13 +655,14 @@ export const normalizePublicAtsJob = (posting, board, crawledAt = new Date()) =>
     salaryRange: salary || 'Competitive',
     salaryCurrency: extractSalaryCurrency(undefined, salary),
     expiryDate: getJobPostingExpiryDate(posting),
-    ...(datePosted ? { pubDate: datePosted } : {}),
+    ...(datePosted ? { postedAt: datePosted, pubDate: datePosted } : {}),
     applicationLink: applicationUrl,
     isApproved: true,
     isActive: true,
   };
-  if (!isGeographicallyEligibleJob(normalized)) return null;
-  return { ...normalized, ...deriveJobSignals(normalized) };
+  const qualified = { ...normalized, ...evaluateExternalJobQuality(normalized) };
+  if (!isGeographicallyEligibleJob(qualified)) return null;
+  return { ...qualified, ...deriveJobSignals(qualified) };
 };
 
 const fetchPublicAtsJobs = async (board) => {
@@ -743,19 +746,19 @@ export const ingestNigerianAtsBoards = async () => {
   let upserted = 0;
   const newJobIds = [];
   for (const normalized of uniqueJobs) {
-    const { sourceKey, ...fields } = normalized;
+    const { sourceKey, postedAt, ...fields } = normalized;
     try {
       const result = await Job.updateOne(
         { sourceKey, source: 'aggregated', sourceProvider: fields.sourceProvider },
         {
           $set: { ...fields, lastSeenAt: new Date() },
-          $setOnInsert: { sourceKey },
+          $setOnInsert: { sourceKey, ...(postedAt ? { postedAt } : {}) },
         },
         { upsert: true, runValidators: true },
       );
       if (result.upsertedCount || result.modifiedCount) upserted += 1;
       const newJobId = getUpsertedJobId(result);
-      if (newJobId) newJobIds.push(newJobId);
+      if (newJobId && normalized.verificationStatus !== 'low_trust') newJobIds.push(newJobId);
     } catch (error) {
       console.error(`Failed to upsert public ATS job "${fields.title}":`, error.message);
     }
@@ -766,12 +769,12 @@ export const ingestNigerianAtsBoards = async () => {
 };
 
 const upsertPosting = async (normalized, crawledAt) => {
-  const { sourceKey, ...fields } = normalized;
+  const { sourceKey, postedAt, ...fields } = normalized;
   const result = await Job.updateOne(
     { sourceKey, source: 'aggregated', sourceProvider: fields.sourceProvider },
     {
       $set: { ...fields, lastSeenAt: crawledAt },
-      $setOnInsert: { sourceKey },
+      $setOnInsert: { sourceKey, ...(postedAt ? { postedAt } : {}) },
     },
     { upsert: true, runValidators: true },
   );
@@ -894,7 +897,7 @@ export const crawlCareerDomain = async (target) => {
     try {
       const result = await upsertPosting(normalized, crawledAt);
       if (result.changed) upserted += 1;
-      if (result.newJobId) newJobIds.push(result.newJobId);
+      if (result.newJobId && normalized.verificationStatus !== 'low_trust') newJobIds.push(result.newJobId);
     } catch (error) {
       console.error(`Failed to upsert ${rootUrl.hostname} job "${posting.title}":`, error.message);
     }

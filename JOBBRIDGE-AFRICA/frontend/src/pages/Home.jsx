@@ -14,8 +14,10 @@ const Home = () => {
   const [currentSlide, setCurrentSlide] = useState(0);
   const [jobCount, setJobCount] = useState(null);
   const [featuredEmployers, setFeaturedEmployers] = useState([]);
+  const [featuredEmployerTotal, setFeaturedEmployerTotal] = useState(0);
   const [featuredEmployerError, setFeaturedEmployerError] = useState("");
   const [showAllEmployers, setShowAllEmployers] = useState(false);
+  const [isLoadingAllEmployers, setIsLoadingAllEmployers] = useState(false);
   const [sampleJob, setSampleJob] = useState(null);
   const [isPaused, setIsPaused] = useState(false);
   const navigate = useNavigate();
@@ -32,9 +34,10 @@ const Home = () => {
     }).catch((error) => {
       console.error("Could not load live job count:", error);
     });
-    api.get("/jobs/featured-employers?all=true").then(({ data }) => {
+    api.get("/jobs/featured-employers?limit=12").then(({ data }) => {
       if (!active) return;
       setFeaturedEmployers(Array.isArray(data?.employers) ? data.employers : []);
+      setFeaturedEmployerTotal(Number.isFinite(data?.total) ? data.total : 0);
       setFeaturedEmployerError("");
     }).catch((error) => {
       if (!active) return;
@@ -54,6 +57,32 @@ const Home = () => {
     if (workplaceType) params.set("workplaceType", workplaceType);
     if (jobType && jobType !== "All") params.set("jobType", jobType);
     navigate(`/jobs${params.size ? `?${params.toString()}` : ""}`);
+  };
+
+  const handleToggleFeaturedEmployers = async () => {
+    if (showAllEmployers) {
+      setShowAllEmployers(false);
+      return;
+    }
+    if (featuredEmployers.length >= featuredEmployerTotal) {
+      setShowAllEmployers(true);
+      return;
+    }
+    if (isLoadingAllEmployers) return;
+
+    setIsLoadingAllEmployers(true);
+    try {
+      const { data } = await api.get("/jobs/featured-employers?all=true");
+      setFeaturedEmployers(Array.isArray(data?.employers) ? data.employers : []);
+      setFeaturedEmployerTotal(Number.isFinite(data?.total) ? data.total : 0);
+      setShowAllEmployers(true);
+      setFeaturedEmployerError("");
+    } catch (error) {
+      console.error("Could not load all featured employers:", error);
+      setFeaturedEmployerError("All featured employers could not be loaded right now.");
+    } finally {
+      setIsLoadingAllEmployers(false);
+    }
   };
 
   useEffect(() => {
@@ -556,13 +585,18 @@ const Home = () => {
                 </li>
               ))}
             </ul>
-            {featuredEmployers.length > 12 && (
+            {featuredEmployerTotal > 12 && (
               <button
                 type="button"
-                onClick={() => setShowAllEmployers((current) => !current)}
+                onClick={handleToggleFeaturedEmployers}
+                disabled={isLoadingAllEmployers}
                 className="mt-4 font-semibold text-terracotta underline"
               >
-                {showAllEmployers ? "Show fewer employers" : `View all ${featuredEmployers.length} employers`}
+                {isLoadingAllEmployers
+                  ? "Loading employers…"
+                  : showAllEmployers
+                    ? "Show fewer employers"
+                    : `View all ${featuredEmployerTotal} employers`}
               </button>
             )}
           </section>

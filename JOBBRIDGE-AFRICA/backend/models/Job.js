@@ -42,6 +42,12 @@ const jobSchema = new mongoose.Schema({
   postedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   isApproved: { type: Boolean, default: true },
   isActive: { type: Boolean, default: true },
+  verificationStatus: {
+    type: String,
+    enum: ['source_verified', 'employer_posted', 'unverified', 'low_trust'],
+    default: 'unverified',
+  },
+  qualityFlags: { type: [String], default: [] },
   source: { type: String, enum: ['employer', 'himalayas', 'remotive', 'aggregated'], default: 'employer' },
   sourceProvider: { type: String, default: '' },
   sourceName: { type: String, default: '' },
@@ -71,6 +77,7 @@ const jobSchema = new mongoose.Schema({
   categories: { type: [String], default: [] },
   tags: { type: [String], default: [] },
   pubDate: { type: Date },
+  postedAt: { type: Date, immutable: true },
   lastSeenAt: { type: Date },
 }, { timestamps: true });
 
@@ -78,6 +85,7 @@ jobSchema.index({ createdAt: -1, _id: -1 });
 jobSchema.index({ lastSeenAt: -1, createdAt: -1 });
 jobSchema.index({ source: 1, lastSeenAt: -1, createdAt: -1, _id: -1 });
 jobSchema.index({ pubDate: -1, createdAt: -1, _id: -1 });
+jobSchema.index({ source: 1, postedAt: -1, createdAt: -1 });
 
 // Virtual property to check if job is expired
 jobSchema.virtual('isExpired').get(function() {

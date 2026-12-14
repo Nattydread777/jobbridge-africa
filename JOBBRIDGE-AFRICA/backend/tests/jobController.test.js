@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import Job from '../models/Job.js';
 import { getFeaturedEmployers, getJobs } from '../controllers/jobController.js';
+import { clearResponseCache } from '../utils/responseCache.js';
 
 const mockAggregate = (value) => ({
   allowDiskUse(enabled) {
@@ -27,6 +28,7 @@ const createResponse = () => ({
 });
 
 test('public jobs listing deduplicates compact records before pagination and counts deduplicated results', async () => {
+  clearResponseCache();
   const originalAggregate = Job.aggregate;
   const pipelines = [];
   Job.aggregate = (pipeline) => {
@@ -108,10 +110,41 @@ test('public jobs listing deduplicates compact records before pagination and cou
     assert.ok(leanProjectionIndex < userLookupIndex);
   } finally {
     Job.aggregate = originalAggregate;
+    clearResponseCache();
+  }
+});
+
+test('job scope counts are reused when users switch tabs with the same filters', async () => {
+  clearResponseCache();
+  const originalAggregate = Job.aggregate;
+  const pipelines = [];
+  Job.aggregate = (pipeline) => {
+    pipelines.push(pipeline);
+    return mockAggregate(pipeline.some((stage) => stage.$facet)
+      ? [{ all: [{ total: 4 }], local: [{ total: 2 }], remote: [{ total: 2 }] }]
+      : []);
+  };
+
+  try {
+    for (const scope of ['local', 'remote']) {
+      const res = createResponse();
+      await getJobs({ query: { scope, search: 'scope-cache-test' } }, res, (error) => {
+        throw error;
+      });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.scopeCounts.all, 4);
+    }
+
+    assert.equal(pipelines.filter((pipeline) => pipeline.some((stage) => stage.$facet)).length, 1);
+    assert.equal(pipelines.filter((pipeline) => pipeline.some((stage) => stage.$skip !== undefined)).length, 2);
+  } finally {
+    Job.aggregate = originalAggregate;
+    clearResponseCache();
   }
 });
 
 test('featured employer aggregation enables disk use and keeps listing deduplication before employer grouping', async () => {
+  clearResponseCache();
   const originalAggregate = Job.aggregate;
   let pipeline;
   Job.aggregate = (value) => {
@@ -141,14 +174,13 @@ test('featured employer aggregation enables disk use and keeps listing deduplica
     const featuredProjectionIndex = pipeline.findIndex((stage) => (
       stage.$project?.companyName === '$featuredJob.companyName'
     ));
-    const employerActivitySortIndex = pipeline.findIndex((stage) => (
-      stage.$sort?._employerActivity !== undefined
-    ));
     assert.ok(listingDeduplicationIndex >= 0);
     assert.ok(employerAggregationIndex > listingDeduplicationIndex);
-    assert.ok(featuredProjectionIndex < employerActivitySortIndex);
+    assert.ok(featuredProjectionIndex > listingDeduplicationIndex);
+    assert.equal(pipeline.some((stage) => stage.$sort?._employerActivity !== undefined), false);
   } finally {
     Job.aggregate = originalAggregate;
+    clearResponseCache();
   }
 });
 

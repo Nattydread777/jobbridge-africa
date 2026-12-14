@@ -8,11 +8,15 @@ import {
   isGeographicallyEligibleJob,
 } from '../utils/jobSignals.js';
 import { extractSalaryCurrency } from '../utils/salary.js';
+import { evaluateExternalJobQuality } from '../utils/externalJobQuality.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
 import {
   filterSuppressedJobListings,
   markExistingJobObsolete,
 } from './jobCleanupService.js';
+import {
+  MAX_FEED_JOB_AGE_DAYS,
+} from '../utils/jobFilters.js';
 import {
   getJobPostingExpiryDate,
   isIngestibleJobPosting,
@@ -23,7 +27,7 @@ const PAGE_SIZE = 20;
 const REQUEST_DELAY_MS = 100;
 const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const SYNC_RETRY_DELAY_MS = 15 * 60 * 1000;
-const ACTIVE_JOB_LOOKBACK_MS = 120 * 24 * 60 * 60 * 1000;
+const ACTIVE_JOB_LOOKBACK_MS = MAX_FEED_JOB_AGE_DAYS * 24 * 60 * 60 * 1000;
 const WORLDWIDE_PATTERN = /\b(worldwide|global(?:ly)?|anywhere|any location)\b/i;
 
 const pause = (milliseconds) =>
@@ -90,7 +94,9 @@ export const normalizeJob = (job) => {
     job.locationRestriction || job.locationRestrictions || job.location,
   );
   const restrictionScope = `${locationRestriction} ${asText(job.location)}`;
-  const safePubDate = asDate(job.pubDate) || new Date();
+  const postedAt = asDate(
+    job.postedAt || job.pubDate || job.publication_date || job.date || job.createdAt,
+  );
   const applicationUrl = asText(job.applicationLink || job.applicationUrl || job.url);
   const externalId = asText(job.slug || job.id);
   const workplaceText = asText(job.workplaceType || job.locationType || job.workplace);
@@ -145,7 +151,7 @@ export const normalizeJob = (job) => {
     benefits,
     qualifications,
     applicationInstructions,
-    pubDate: safePubDate,
+    ...(postedAt ? { postedAt, pubDate: postedAt } : {}),
     sourceUrl: applicationLink,
     applicationLink,
     locationRestriction,
@@ -161,8 +167,9 @@ export const normalizeJob = (job) => {
     isApproved: true,
     isActive: true,
   };
-  if (!isGeographicallyEligibleJob(normalized)) return null;
-  return { ...normalized, ...deriveJobSignals(normalized) };
+  const qualified = { ...normalized, ...evaluateExternalJobQuality(normalized) };
+  if (!isGeographicallyEligibleJob(qualified)) return null;
+  return { ...qualified, ...deriveJobSignals(qualified) };
 };
 
 const getJobsFromResponse = (payload) => {
@@ -324,27 +331,34 @@ export const ingestHimalayasJobs = async () => {
         skipped += 1;
         continue;
       }
-      if (normalized.pubDate.getTime() >= Date.now() - ACTIVE_JOB_LOOKBACK_MS
-        || (normalized.expiryDate && normalized.expiryDate > new Date())) {
+      if (!normalized.postedAt
+        || normalized.postedAt.getTime() >= Date.now() - ACTIVE_JOB_LOOKBACK_MS) {
         pageIsOldAndExpired = false;
+      }
+      if (normalized.postedAt && normalized.postedAt.getTime() < Date.now() - ACTIVE_JOB_LOOKBACK_MS) {
+        skipped += 1;
+        continue;
       }
       if (normalized.expiryDate && normalized.expiryDate <= new Date()) {
         skipped += 1;
         continue;
       }
-      const { sourceKey, ...fields } = normalized;
+      const { sourceKey, postedAt, ...fields } = normalized;
       try {
         const result = await Job.updateOne(
           { sourceKey, source: { $in: ['aggregated', 'himalayas'] } },
           {
             $set: fields,
-            $setOnInsert: { sourceKey },
+            $setOnInsert: {
+              sourceKey,
+              ...(postedAt ? { postedAt } : {}),
+            },
           },
           { upsert: true },
         );
         if (result.upsertedCount || result.modifiedCount) upserted += 1;
         const newJobId = getUpsertedJobId(result);
-        if (newJobId) newJobIds.push(newJobId);
+        if (newJobId && normalized.verificationStatus !== 'low_trust') newJobIds.push(newJobId);
       } catch (error) {
         if (error.code !== 11000) throw error;
         const conflictingListing = await Job.exists({
