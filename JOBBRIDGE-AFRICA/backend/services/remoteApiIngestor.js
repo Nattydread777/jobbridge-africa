@@ -22,20 +22,39 @@ import {
 } from '../utils/jobFilters.js';
 import {
   getJobPostingExpiryDate,
+  isSamePostingDay,
   isIngestibleJobPosting,
 } from '../utils/jobLifecycle.js';
+import { claimDailyIngestionSlot } from '../utils/jobIngestionLimit.js';
+import { ingestHubstaffTalentJobs } from './hubstaffTalentScraper.js';
 
 const HIMALAYAS_API = 'https://himalayas.app/jobs/api/search';
 const REMOTIVE_API = 'https://remotive.com/api/remote-jobs';
 const REQUEST_TIMEOUT_MS = 20000;
-const HIMALAYAS_DAILY_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const REMOTIVE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const REMOTIVE_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const HIMALAYAS_REQUEST_DELAY_MS = 1000;
 const HIMALAYAS_MAX_PAGES = 50;
 const API_USER_AGENT = 'JobBridgeAfricaRemoteJobs/1.0 (+https://jobbridgeafrica.com)';
 
 const sleep = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const getWithRateLimitBackoff = async (request, maxAttempts = 3) => {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await request();
+    } catch (error) {
+      if (error.response?.status !== 429 || attempt === maxAttempts) throw error;
+      const retryAfterSeconds = Number(error.response.headers?.['retry-after']);
+      const delayMs = Number.isFinite(retryAfterSeconds)
+        ? Math.min(Math.max(retryAfterSeconds * 1000, 1000), 60_000)
+        : 2 ** attempt * 1000;
+      console.warn(`Remote feed rate-limited; retrying in ${Math.round(delayMs / 1000)} seconds.`);
+      await sleep(delayMs);
+    }
+  }
+  throw new Error('Remote feed retry exhausted.');
+};
 
 const asText = (value) => {
   if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
@@ -188,24 +207,28 @@ const getRemotiveJobs = (payload) => {
   throw new Error('Remotive API response did not contain a jobs array.');
 };
 
-const upsertJobs = async (sourceName, rawJobs) => {
+const upsertJobs = async (sourceName, rawJobs, { sameDayOnly = false } = {}) => {
   let accepted = 0;
   let upserted = 0;
   const newJobIds = [];
-  for (const rawJob of rawJobs) {
-    if (isIngestibleJobPosting(rawJob)) continue;
-    const sourceUrl = safeHttpUrl(
-      rawJob?.sourceUrl || rawJob?.source_url || rawJob?.jobUrl || rawJob?.url
-        || rawJob?.applicationLink || rawJob?.applicationUrl || rawJob?.apply_url,
-    );
-    const expiryDate = getJobPostingExpiryDate(rawJob);
-    await markExistingJobObsolete({
-      sourceUrl,
-      sourceProvider: sourceName.toLowerCase(),
-      status: expiryDate && expiryDate <= new Date() ? 'expired' : 'obsolete',
-    });
+  const sameDayJobs = sameDayOnly
+    ? rawJobs.filter((rawJob) => isSamePostingDay(rawJob))
+    : rawJobs;
+  for (const rawJob of sameDayJobs) {
+    if (!isIngestibleJobPosting(rawJob)) {
+      const sourceUrl = safeHttpUrl(
+        rawJob?.sourceUrl || rawJob?.source_url || rawJob?.jobUrl || rawJob?.url
+          || rawJob?.applicationLink || rawJob?.applicationUrl || rawJob?.apply_url,
+      );
+      const expiryDate = getJobPostingExpiryDate(rawJob);
+      await markExistingJobObsolete({
+        sourceUrl,
+        sourceProvider: sourceName.toLowerCase(),
+        status: expiryDate && expiryDate <= new Date() ? 'expired' : 'obsolete',
+      });
+    }
   }
-  const candidates = rawJobs.map((rawJob) => normalizeRemoteJob(sourceName, rawJob)).filter(Boolean);
+  const candidates = sameDayJobs.map((rawJob) => normalizeRemoteJob(sourceName, rawJob)).filter(Boolean);
   const staleCutoff = Date.now() - MAX_FEED_JOB_AGE_DAYS * 24 * 60 * 60 * 1000;
   const freshCandidates = candidates.filter((job) => (
     !job.postedAt || job.postedAt.getTime() >= staleCutoff
@@ -215,6 +238,15 @@ const upsertJobs = async (sourceName, rawJobs) => {
 
   for (const normalized of normalizedJobs) {
     const { sourceKey, postedAt, ...fields } = normalized;
+    const existing = await Job.exists({
+      sourceKey,
+      source: 'aggregated',
+      sourceProvider: sourceName.toLowerCase(),
+    });
+    if (!existing && !await claimDailyIngestionSlot()) {
+      rejected += 1;
+      continue;
+    }
     const result = await Job.updateOne(
       { sourceKey, source: 'aggregated', sourceProvider: sourceName.toLowerCase() },
       {
@@ -234,7 +266,7 @@ const upsertJobs = async (sourceName, rawJobs) => {
 };
 
 const getJson = async (url, params = {}) => {
-  const response = await axios.get(url, {
+  const response = await getWithRateLimitBackoff(() => axios.get(url, {
     params,
     headers: {
       Accept: 'application/json',
@@ -243,7 +275,7 @@ const getJson = async (url, params = {}) => {
     timeout: REQUEST_TIMEOUT_MS,
     maxContentLength: 10 * 1024 * 1024,
     maxBodyLength: 10 * 1024 * 1024,
-  });
+  }));
   return response.data;
 };
 
@@ -307,7 +339,7 @@ export const ingestRemotiveRemoteJobs = async () => {
 
   try {
     const payload = await getJson(REMOTIVE_API);
-    const result = await upsertJobs('Remotive', getRemotiveJobs(payload));
+    const result = await upsertJobs('Remotive', getRemotiveJobs(payload), { sameDayOnly: true });
     if (result.newJobIds.length) await alertJobSeekersOfNewJobs(result.newJobIds);
     const { newJobIds, ...summary } = result;
     return { sourceName: 'Remotive', ...summary };
@@ -318,42 +350,25 @@ export const ingestRemotiveRemoteJobs = async () => {
 };
 
 export const scheduleRemoteApiIngestion = () => {
-  let himalayasRunning = false;
-  let remotiveRunning = false;
-
-  const runHimalayas = async () => {
-    if (himalayasRunning) {
-      console.info('Himalayas API ingestion skipped because a previous run is still active.');
+  let isRunning = false;
+  const run = async () => {
+    if (isRunning) {
+      console.info('Remote ingestion skipped because a previous run is still active.');
       return;
     }
-    himalayasRunning = true;
-    try {
-      await ingestHimalayasRemoteJobs();
-    } catch (error) {
-      console.error('Himalayas API ingestion runner failed:', error.message);
-    } finally {
-      himalayasRunning = false;
-    }
-  };
-
-  const runRemotive = async () => {
-    if (remotiveRunning) {
-      console.info('Remotive API ingestion skipped because a previous run is still active.');
-      return;
-    }
-    remotiveRunning = true;
+    isRunning = true;
     try {
       await ingestRemotiveRemoteJobs();
+      await ingestHubstaffTalentJobs();
+      await ingestHimalayasRemoteJobs();
     } catch (error) {
-      console.error('Remotive API ingestion runner failed:', error.message);
+      console.error('Remote ingestion runner failed:', error.message);
     } finally {
-      remotiveRunning = false;
+      isRunning = false;
     }
   };
 
-  void runHimalayas();
-  void runRemotive();
-  setInterval(() => void runHimalayas(), HIMALAYAS_DAILY_INTERVAL_MS).unref();
-  setInterval(() => void runRemotive(), REMOTIVE_INTERVAL_MS).unref();
-  console.info('Remote API ingestion scheduled: Himalayas daily and Remotive every 6 hours.');
+  void run();
+  setInterval(() => void run(), REMOTIVE_INTERVAL_MS).unref();
+  console.info('Remote API ingestion scheduled every 12 hours: Remotive, then Hubstaff Talent.');
 };

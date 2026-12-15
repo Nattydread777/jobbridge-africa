@@ -37,12 +37,13 @@ test('external listing freshness uses the configured default and stable posting 
   const staleFilter = buildStaleExternalJobDateFilter(cutoff);
 
   assert.equal(getMaxFeedJobAgeDays('45'), 45);
-  assert.equal(getMaxFeedJobAgeDays('0'), 30);
+  assert.equal(getMaxFeedJobAgeDays('0'), 14);
   assert.deepEqual(freshFilter.$or[0], { postedAt: { $gte: cutoff } });
   assert.deepEqual(staleFilter.$or[0], { postedAt: { $lt: cutoff } });
   assert.deepEqual(freshFilter.$or[1].$and[0], { postedAt: null });
   assert.deepEqual(freshFilter.$or[1].$and[1], { createdAt: { $gte: cutoff } });
-  assert.deepEqual(freshFilter.$or[2].$and[2], { lastSeenAt: { $gte: cutoff } });
+  assert.equal(freshFilter.$or.length, 2);
+  assert.equal(staleFilter.$or.length, 2);
 });
 
 test('external source allowlists support exact providers, prefixes, and explicit disablement', () => {
@@ -55,4 +56,24 @@ test('external source allowlists support exact providers, prefixes, and explicit
   assert.equal(isExternalSourceProviderEnabled('remotive', parseExternalSourceAllowlist('none')), false);
   assert.deepEqual(filter.$or[0], { sourceProvider: { $in: ['himalayas'] } });
   assert.deepEqual(filter.$or[1], { sourceProvider: { $regex: '^career-crawler:' } });
+});
+
+test('broad MyJobMag and Workable ingestion require explicit opt-in', () => {
+  const previousMyJobMagSetting = process.env.ENABLE_MYJOBMAG;
+  const previousWorkableSetting = process.env.ENABLE_WORKABLE_ATS;
+  delete process.env.ENABLE_MYJOBMAG;
+  delete process.env.ENABLE_WORKABLE_ATS;
+  try {
+    assert.equal(isExternalSourceProviderEnabled('myjobmag', null), false);
+    assert.equal(isExternalSourceProviderEnabled('workable:kuda', null), false);
+    process.env.ENABLE_MYJOBMAG = 'true';
+    process.env.ENABLE_WORKABLE_ATS = 'true';
+    assert.equal(isExternalSourceProviderEnabled('myjobmag', null), true);
+    assert.equal(isExternalSourceProviderEnabled('workable:kuda', null), true);
+  } finally {
+    if (previousMyJobMagSetting === undefined) delete process.env.ENABLE_MYJOBMAG;
+    else process.env.ENABLE_MYJOBMAG = previousMyJobMagSetting;
+    if (previousWorkableSetting === undefined) delete process.env.ENABLE_WORKABLE_ATS;
+    else process.env.ENABLE_WORKABLE_ATS = previousWorkableSetting;
+  }
 });

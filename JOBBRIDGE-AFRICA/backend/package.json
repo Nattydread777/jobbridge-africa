@@ -9,7 +9,7 @@
     "dev": "nodemon server.js",
     "test": "node --test",
     "backfill:job-search-signals": "node scripts/backfillJobSearchSignals.js",
-    "ingest:jobs": "node -e \"import('dotenv/config').then(() => import('./config/db.js')).then(async ({ default: connectDB }) => { await connectDB(); const [{ ingestHimalayasJobs }, { ingestHubstaffTalentJobs }] = await Promise.all([import('./services/jobIngestor.js'), import('./services/hubstaffTalentScraper.js')]); await ingestHimalayasJobs(); await ingestHubstaffTalentJobs(); }).then(() => process.exit(0)).catch((error) => { console.error(error); process.exit(1); })\""
+    "ingest:jobs": "node -e \"import('dotenv/config').then(() => import('./config/db.js')).then(async ({ default: connectDB }) => { await connectDB(); const [{ ingestRemotiveRemoteJobs, ingestHimalayasRemoteJobs }, { ingestHubstaffTalentJobs }] = await Promise.all([import('./services/remoteApiIngestor.js'), import('./services/hubstaffTalentScraper.js')]); await ingestRemotiveRemoteJobs(); await ingestHubstaffTalentJobs(); await ingestHimalayasRemoteJobs(); }).then(() => process.exit(0)).catch((error) => { console.error(error); process.exit(1); })\""
   },
   "keywords": [
     "mern",

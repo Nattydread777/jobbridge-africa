@@ -27,7 +27,6 @@ import { notFound, errorHandler } from './middleware/errorMiddleware.js'; // MUS
 import { scheduleCareerScrapes } from './services/careerScraperService.js';
 import { scheduleRemoteApiIngestion } from './services/remoteApiIngestor.js';
 import { scheduleMyJobMagScrapes } from './services/localAggregatorScraper.js';
-import { scheduleHubstaffTalentIngestion } from './services/hubstaffTalentScraper.js';
 import { scheduleJobDigests } from './services/jobDigestService.js';
 import { scheduleJobCleanup } from './services/jobCleanupService.js';
 
@@ -194,7 +193,6 @@ const startServer = async () => {
   scheduleCareerScrapes();
   scheduleRemoteApiIngestion();
   scheduleMyJobMagScrapes();
-  scheduleHubstaffTalentIngestion();
   scheduleJobDigests();
 
   await new Promise((resolve, reject) => {

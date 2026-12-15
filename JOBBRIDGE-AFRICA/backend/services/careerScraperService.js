@@ -23,6 +23,7 @@ import {
   getJobPostingExpiryDate,
   isIngestibleJobPosting,
 } from '../utils/jobLifecycle.js';
+import { claimDailyIngestionSlot } from '../utils/jobIngestionLimit.js';
 
 const USER_AGENT = 'JobBridgeAfrica-JobPostingCrawler/1.0 (+https://jobbridgeafrica.com)';
 const REQUEST_TIMEOUT_MS = 15000;
@@ -751,6 +752,12 @@ export const ingestNigerianAtsBoards = async () => {
   for (const normalized of uniqueJobs) {
     const { sourceKey, postedAt, ...fields } = normalized;
     try {
+      const existing = await Job.exists({
+        sourceKey,
+        source: 'aggregated',
+        sourceProvider: fields.sourceProvider,
+      });
+      if (!existing && !await claimDailyIngestionSlot()) continue;
       const result = await Job.updateOne(
         { sourceKey, source: 'aggregated', sourceProvider: fields.sourceProvider },
         {
@@ -773,6 +780,12 @@ export const ingestNigerianAtsBoards = async () => {
 
 const upsertPosting = async (normalized, crawledAt) => {
   const { sourceKey, postedAt, ...fields } = normalized;
+  const existing = await Job.exists({
+    sourceKey,
+    source: 'aggregated',
+    sourceProvider: fields.sourceProvider,
+  });
+  if (!existing && !await claimDailyIngestionSlot()) return { changed: false, newJobId: null };
   const result = await Job.updateOne(
     { sourceKey, source: 'aggregated', sourceProvider: fields.sourceProvider },
     {

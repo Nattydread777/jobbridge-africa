@@ -14,6 +14,46 @@ export const OBSOLETE_JOB_STATUSES = [
   'canceled',
 ];
 
+export const POSTING_DAY_TIME_ZONE = 'Africa/Lagos';
+
+export const getPostingDate = (posting) => {
+  const rawValue = posting?.postedAt
+    ?? posting?.pubDate
+    ?? posting?.publication_date
+    ?? posting?.publishedAt
+    ?? posting?.published_at
+    ?? posting?.postedDate
+    ?? posting?.date
+    ?? posting?.createdAt;
+  if (rawValue === undefined || rawValue === null || rawValue === '') return null;
+  const numericValue = typeof rawValue === 'number'
+    || (typeof rawValue === 'string' && /^\d+$/.test(rawValue))
+    ? Number(rawValue)
+    : null;
+  const dateValue = numericValue === null
+    ? rawValue
+    : numericValue < 1e12 ? numericValue * 1000 : numericValue;
+  const date = new Date(dateValue);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+export const getPostingDayKey = (date, timeZone = POSTING_DAY_TIME_ZONE) => {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+};
+
+export const isSamePostingDay = (posting, now = new Date()) => {
+  const postedAt = getPostingDate(posting);
+  return Boolean(postedAt && getPostingDayKey(postedAt) === getPostingDayKey(now));
+};
+
 const OBSOLETE_STATUS_SET = new Set(OBSOLETE_JOB_STATUSES);
 const CLOSED_ANNOUNCEMENT_PATTERN = /\b(?:no longer accepting applications|applications? (?:are )?(?:closed|no longer accepted)|application deadline has passed|(?:job|role|position|vacancy) (?:has been )?(?:closed|filled|expired|removed|cancelled|canceled)|(?:job|role|position|vacancy) is (?:closed|filled|expired|obsolete))\b/i;
 

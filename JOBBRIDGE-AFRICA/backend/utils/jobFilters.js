@@ -8,8 +8,10 @@ import {
 } from './jobSignals.js';
 import { OBSOLETE_JOB_STATUSES } from './jobLifecycle.js';
 
-export const DEFAULT_MAX_FEED_JOB_AGE_DAYS = 30;
-export const getMaxFeedJobAgeDays = (value = process.env.JOB_MAX_AGE_DAYS) => {
+export const DEFAULT_MAX_FEED_JOB_AGE_DAYS = 14;
+export const getMaxFeedJobAgeDays = (
+  value = process.env.SCRAPED_JOB_MAX_AGE_DAYS ?? process.env.JOB_MAX_AGE_DAYS,
+) => {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0
     ? parsed
@@ -32,8 +34,12 @@ export const isExternalSourceProviderEnabled = (
   provider,
   allowlist = parseExternalSourceAllowlist(),
 ) => {
-  if (allowlist === null) return true;
   const normalizedProvider = String(provider || '').trim().toLowerCase();
+  if (normalizedProvider === 'myjobmag'
+    && String(process.env.ENABLE_MYJOBMAG).toLowerCase() !== 'true') return false;
+  if (normalizedProvider.startsWith('workable:')
+    && String(process.env.ENABLE_WORKABLE_ATS).toLowerCase() !== 'true') return false;
+  if (allowlist === null) return true;
   return allowlist.some((entry) => (
     entry.endsWith('*')
       ? normalizedProvider.startsWith(entry.slice(0, -1))
@@ -66,13 +72,6 @@ export const buildFreshExternalJobDateFilter = (cutoff) => ({
         { createdAt: { $gte: cutoff } },
       ],
     },
-    {
-      $and: [
-        { postedAt: null },
-        { createdAt: null },
-        { lastSeenAt: { $gte: cutoff } },
-      ],
-    },
   ],
 });
 
@@ -83,13 +82,6 @@ export const buildStaleExternalJobDateFilter = (cutoff) => ({
       $and: [
         { postedAt: null },
         { createdAt: { $lt: cutoff } },
-      ],
-    },
-    {
-      $and: [
-        { postedAt: null },
-        { createdAt: null },
-        { lastSeenAt: { $lt: cutoff } },
       ],
     },
   ],

@@ -18,18 +18,37 @@ import {
 } from './jobCleanupService.js';
 import {
   getJobPostingExpiryDate,
+  isSamePostingDay,
   isIngestibleJobPosting,
 } from '../utils/jobLifecycle.js';
+import { claimDailyIngestionSlot } from '../utils/jobIngestionLimit.js';
 
 const HUBSTAFF_ORIGIN = 'https://hubstafftalent.net';
 const MAX_PAGES = 50;
 const REQUEST_DELAY_MS = 1000;
 const REQUEST_TIMEOUT_MS = 20000;
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
-const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const USER_AGENT = 'JobBridgeAfricaBot/1.0 (+https://jobbridgeafrica.com)';
 
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const getWithRateLimitBackoff = async (request, maxAttempts = 3) => {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await request();
+    } catch (error) {
+      if (error.response?.status !== 429 || attempt === maxAttempts) throw error;
+      const retryAfterSeconds = Number(error.response.headers?.['retry-after']);
+      const delayMs = Number.isFinite(retryAfterSeconds)
+        ? Math.min(Math.max(retryAfterSeconds * 1000, 1000), 60_000)
+        : 2 ** attempt * 1000;
+      console.warn(`Hubstaff Talent rate-limited; retrying in ${Math.round(delayMs / 1000)} seconds.`);
+      await pause(delayMs);
+    }
+  }
+  throw new Error('Hubstaff Talent retry exhausted.');
+};
 export const buildHubstaffSearchPageUrl = (page) => {
   const url = new URL('/search/jobs', HUBSTAFF_ORIGIN);
   url.searchParams.set('page', String(page));
@@ -232,6 +251,8 @@ const upsertHubstaffJob = async (normalized) => {
     ...(existing?.sourceKey ? {} : { sourceKey }),
   };
 
+  if (!existing && !await claimDailyIngestionSlot()) return null;
+
   try {
     return existing
       ? await Job.updateOne({ _id: existing._id }, { $set: update }, { runValidators: true })
@@ -279,13 +300,13 @@ export const ingestHubstaffTalentJobs = async () => {
   const firstPageUrl = buildHubstaffSearchPageUrl(1);
 
   try {
-    const initialResponse = await axios.get(firstPageUrl.href, {
+    const initialResponse = await getWithRateLimitBackoff(() => axios.get(firstPageUrl.href, {
       ...axiosOptions,
       headers: {
         Accept: 'text/html,application/xhtml+xml',
         'User-Agent': USER_AGENT,
       },
-    });
+    }));
     csrfToken = load(initialResponse.data)('meta[name="csrf-token"]').attr('content') || '';
   } catch (error) {
     console.error('Hubstaff Talent could not initialize its search session:', error.message);
@@ -296,7 +317,7 @@ export const ingestHubstaffTalentJobs = async () => {
     const pageUrl = buildHubstaffSearchPageUrl(page);
 
     try {
-      const response = await axios.get(pageUrl.href, {
+      const response = await getWithRateLimitBackoff(() => axios.get(pageUrl.href, {
         ...axiosOptions,
         responseType: 'text',
         headers: {
@@ -306,16 +327,22 @@ export const ingestHubstaffTalentJobs = async () => {
           Referer: `${HUBSTAFF_ORIGIN}/search/jobs`,
           ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
         },
-      });
+      }));
       const html = extractHubstaffResultsHtml(response.data);
       const listings = parseHubstaffTalentListings(html, pageUrl.href);
       pages += 1;
       const newListings = listings.filter(({ sourceUrl }) => !seenListingUrls.has(sourceUrl));
       newListings.forEach(({ sourceUrl }) => seenListingUrls.add(sourceUrl));
       if (!newListings.length) break;
-      fetched += newListings.length;
+      const firstOldIndex = newListings.findIndex((listing) => !isSamePostingDay(listing));
+      const sameDayListings = firstOldIndex === -1
+        ? newListings
+        : newListings.slice(0, firstOldIndex);
+      const hasOlderListings = firstOldIndex !== -1;
+      fetched += sameDayListings.length;
+      skipped += newListings.length - sameDayListings.length;
 
-      for (const listing of newListings) {
+      for (const listing of sameDayListings) {
         if (isIngestibleJobPosting({
           ...listing,
           description: `${listing.description} ${listing.title}`,
@@ -328,7 +355,7 @@ export const ingestHubstaffTalentJobs = async () => {
         });
       }
 
-      const normalizedResults = newListings.map((listing) => ({
+      const normalizedResults = sameDayListings.map((listing) => ({
         normalized: normalizeHubstaffTalentListing(listing),
       }));
       skipped += normalizedResults.filter(({ normalized }) => !normalized).length;
@@ -343,6 +370,10 @@ export const ingestHubstaffTalentJobs = async () => {
           continue;
         }
         const result = await upsertHubstaffJob(normalized);
+        if (!result) {
+          skipped += 1;
+          continue;
+        }
         if (result.upsertedCount || result.modifiedCount) upserted += 1;
         const newJobId = getUpsertedJobId(result);
         if (newJobId && normalized.verificationStatus !== 'low_trust') newJobIds.push(newJobId);
@@ -350,6 +381,7 @@ export const ingestHubstaffTalentJobs = async () => {
 
       console.info(`Hubstaff Talent page ${page}: parsed ${newListings.length} new remote listings.`);
       if (page === MAX_PAGES) pageLimitReached = true;
+      if (hasOlderListings) break;
     } catch (error) {
       failedPages += 1;
       console.error(`Hubstaff Talent page ${page} failed:`, error.message);
@@ -385,5 +417,5 @@ export const scheduleHubstaffTalentIngestion = () => {
 
   void run();
   setInterval(() => void run(), SYNC_INTERVAL_MS).unref();
-  console.info('Hubstaff Talent scraper scheduled to run daily.');
+  console.info('Hubstaff Talent scraper scheduled every 12 hours.');
 };

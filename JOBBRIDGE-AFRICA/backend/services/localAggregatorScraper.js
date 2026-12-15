@@ -23,6 +23,7 @@ import {
   getJobPostingExpiryDate,
   isIngestibleJobPosting,
 } from '../utils/jobLifecycle.js';
+import { claimDailyIngestionSlot } from '../utils/jobIngestionLimit.js';
 
 export const MYJOBMAG_TARGETS = [
   {
@@ -403,6 +404,7 @@ export const upsertLocalJobListings = async (
         lastSeenAt: new Date(),
         ...(existing?.sourceKey ? {} : { sourceKey }),
       };
+      if (!existing && !await claimDailyIngestionSlot()) continue;
       const result = existing
         ? await Job.updateOne(
           { _id: existing._id },

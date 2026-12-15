@@ -2,7 +2,6 @@ import Job from '../models/Job.js';
 import JobIngestionSuppression from '../models/JobIngestionSuppression.js';
 import { OBSOLETE_JOB_STATUSES } from '../utils/jobLifecycle.js';
 import {
-  buildExternalSourceProviderFilter,
   buildStaleExternalJobDateFilter,
   EXTERNAL_JOB_SOURCES,
   isExternalSourceProviderEnabled,
@@ -21,10 +20,8 @@ export const buildObsoleteJobFilter = (now = new Date()) => {
     `^(?:${obsoleteStatusOptions})(?:\\s*[,/;|]\\s*(?:${obsoleteStatusOptions}))*$`,
     'i',
   );
-  const enabledProviderFilter = buildExternalSourceProviderFilter();
   const staleExternalConditions = [
     { source: { $in: FEED_SOURCES } },
-    ...(enabledProviderFilter ? [enabledProviderFilter] : []),
     {
       $or: [
         { isActive: false },

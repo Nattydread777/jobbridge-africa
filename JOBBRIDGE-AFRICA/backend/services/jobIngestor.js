@@ -22,6 +22,7 @@ import {
   getJobPostingExpiryDate,
   isIngestibleJobPosting,
 } from '../utils/jobLifecycle.js';
+import { claimDailyIngestionSlot } from '../utils/jobIngestionLimit.js';
 
 const HIMALAYAS_API = 'https://himalayas.app/jobs/api';
 const PAGE_SIZE = 20;
@@ -350,6 +351,14 @@ export const ingestHimalayasJobs = async () => {
       }
       const { sourceKey, postedAt, ...fields } = normalized;
       try {
+        const existing = await Job.exists({
+          sourceKey,
+          source: { $in: ['aggregated', 'himalayas'] },
+        });
+        if (!existing && !await claimDailyIngestionSlot()) {
+          skipped += 1;
+          continue;
+        }
         const result = await Job.updateOne(
           { sourceKey, source: { $in: ['aggregated', 'himalayas'] } },
           {

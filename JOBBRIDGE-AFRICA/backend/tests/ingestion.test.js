@@ -3,6 +3,7 @@ import test from 'node:test';
 import { normalizeWebhookJobPayload } from '../controllers/employerWebhookController.js';
 import Job from '../models/Job.js';
 import JobIngestionSuppression from '../models/JobIngestionSuppression.js';
+import JobIngestionCounter from '../models/JobIngestionCounter.js';
 import {
   extractSchemaJobPostings,
   getCareerPageFallbackUrls,
@@ -40,6 +41,7 @@ import {
 } from '../services/hubstaffTalentScraper.js';
 import { cleanHtmlDescription, cleanHtmlSnippet } from '../utils/sanitizer.js';
 import { getUpsertedJobId } from '../utils/getUpsertedJobId.js';
+import { isSamePostingDay } from '../utils/jobLifecycle.js';
 
 const employer = {
   _id: '64c000000000000000000001',
@@ -739,15 +741,19 @@ test('normalizes public Greenhouse and Workable postings only for Nigerian locat
 });
 
 test('upserts newly discovered local jobs and dispatches each new job alert once', async () => {
+  const previousMyJobMagSetting = process.env.ENABLE_MYJOBMAG;
+  process.env.ENABLE_MYJOBMAG = 'true';
   const originalFindOne = Job.findOne;
   const originalUpdateOne = Job.updateOne;
   const originalSuppressionFind = JobIngestionSuppression.find;
+  const originalCounterUpdate = JobIngestionCounter.findOneAndUpdate;
   const alertedIds = [];
   let nextId = 0;
   Job.findOne = () => ({ select: async () => null });
   JobIngestionSuppression.find = () => ({
     select: () => ({ lean: async () => [] }),
   });
+  JobIngestionCounter.findOneAndUpdate = async () => ({ count: 1 });
   Job.updateOne = async () => {
     nextId += 1;
     return { upsertedCount: 1, upsertedId: `new-job-${nextId}` };
@@ -770,7 +776,18 @@ test('upserts newly discovered local jobs and dispatches each new job alert once
     Job.findOne = originalFindOne;
     Job.updateOne = originalUpdateOne;
     JobIngestionSuppression.find = originalSuppressionFind;
+    JobIngestionCounter.findOneAndUpdate = originalCounterUpdate;
+    if (previousMyJobMagSetting === undefined) delete process.env.ENABLE_MYJOBMAG;
+    else process.env.ENABLE_MYJOBMAG = previousMyJobMagSetting;
   }
+});
+
+test('remote feed publication dates are accepted only for the current Lagos day', () => {
+  const now = new Date('2026-12-15T23:30:00.000Z');
+  assert.equal(isSamePostingDay({ postedAt: '2026-12-16T00:30:00.000Z' }, now), true);
+  assert.equal(isSamePostingDay({ pubDate: '2026-12-15T22:30:00.000Z' }, now), false);
+  assert.equal(isSamePostingDay({ publication_date: '2026-12-15' }, now), false);
+  assert.equal(isSamePostingDay({}, now), false);
 });
 
 test('parses Hubstaff Talent remote jobs and normalizes them for the Job model', () => {
