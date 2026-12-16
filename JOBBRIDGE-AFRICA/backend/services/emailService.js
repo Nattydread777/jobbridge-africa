@@ -24,7 +24,7 @@ const validateWebUrl = (value, label) => {
 export const renderEmailTemplate = (content) => {
   const siteUrl = validateWebUrl(getFrontendBaseUrl(), 'Frontend URL');
   const safeSiteUrl = escapeHtml(siteUrl);
-  const safeLogoUrl = escapeHtml(new URL('/email-logo.png', siteUrl).toString());
+  const safeLogoUrl = escapeHtml(new URL('/logo.png', siteUrl).toString());
   return `<!doctype html>
     <html lang="en">
       <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
@@ -37,7 +37,7 @@ export const renderEmailTemplate = (content) => {
                   <tr>
                     <td valign="middle" width="60" style="width:60px;padding-right:12px">
                       <a href="${safeSiteUrl}" style="display:block;text-decoration:none">
-                        <img src="${safeLogoUrl}" alt="JobBridge Africa" width="48" height="48" style="display:block;width:48px;height:48px;background-color:#ffffff;border:0;border-radius:8px">
+                        <img src="${safeLogoUrl}" alt="JobBridge Africa" width="48" height="48" style="display:block;width:48px;height:48px;border:0;object-fit:contain">
                       </a>
                     </td>
                     <td valign="middle" style="font-family:Arial,Helvetica,sans-serif">

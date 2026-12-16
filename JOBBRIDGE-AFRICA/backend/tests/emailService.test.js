@@ -14,7 +14,9 @@ import {
 
 const assertBrandedEmailTemplate = (html) => {
   assert.match(html, /bgcolor="#0f172a" style="padding:18px 24px;border-bottom:3px solid #d97706;background-color:#0f172a"/);
-  assert.match(html, /src="https:\/\/jobbridgeafrica\.com\/email-logo\.png" alt="JobBridge Africa" width="48" height="48"/);
+  assert.match(html, /src="https:\/\/jobbridgeafrica\.com\/logo\.png" alt="JobBridge Africa" width="48" height="48"/);
+  assert.doesNotMatch(html, /email-logo\.png/);
+  assert.doesNotMatch(html, /<img[^>]+border-radius:8px/);
   assert.match(html, /JobBridge <span style="color:#facc15">Africa<\/span>/);
   assert.match(html, /Connecting Africa's Talent/);
   assert.match(html, /color:#cbd5e1/);

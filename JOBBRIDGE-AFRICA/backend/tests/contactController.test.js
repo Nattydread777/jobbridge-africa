@@ -70,8 +70,10 @@ test('sends contact notification and auto-reply through Resend when configured',
     for (const message of [adminMail, autoReply]) {
       assert.match(message.html, /bgcolor="#0f172a"/);
       assert.match(message.html, /border-bottom:3px solid #d97706/);
-      assert.match(message.html, /src="http:\/\/localhost:5173\/email-logo\.png" alt="JobBridge Africa" width="48" height="48"/);
-      assert.match(message.html, /background-color:#ffffff;border:0;border-radius:8px/);
+      assert.match(message.html, /src="http:\/\/localhost:5173\/logo\.png" alt="JobBridge Africa" width="48" height="48"/);
+      assert.match(message.html, /border:0;object-fit:contain/);
+      assert.doesNotMatch(message.html, /email-logo\.png/);
+      assert.doesNotMatch(message.html, /<img[^>]+border-radius:8px/);
       assert.match(message.html, /JobBridge <span style="color:#facc15">Africa<\/span>/);
       assert.match(message.html, /Connecting Africa's Talent/);
       assert.doesNotMatch(message.html, /#16a34a|#15803d/);
